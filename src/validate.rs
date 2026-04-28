@@ -38,7 +38,7 @@ pub fn validate_solid(solid: &Solid) -> Result<(), ValidationError> {
         }
     }
 
-    for edge in solid.edges() {
+    for edge in solid.live_edges() {
         let [a, b] = edge.coedges;
         let ca = solid.coedge(a);
         let cb = solid.coedge(b);
@@ -57,7 +57,7 @@ pub fn validate_solid(solid: &Solid) -> Result<(), ValidationError> {
         }
     }
 
-    for face in solid.faces() {
+    for face in solid.live_faces() {
         validate_loop(solid, face, face.outer_loop)?;
         for loop_id in &face.inner_loops {
             validate_loop(solid, face, *loop_id)?;

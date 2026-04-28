@@ -95,4 +95,122 @@ mod tests {
         assert_eq!(solid.faces().len(), 6);
         assert_eq!(solid.euler_characteristic(), 2);
     }
+
+    // -----------------------------------------------------------------------
+    // Euler operator tests
+    // -----------------------------------------------------------------------
+
+    /// mev inserts a spike into a loop; kev is its exact inverse.
+    #[test]
+    fn mev_kev_roundtrip() {
+        let mut solid = cuboid(Vec3::new(2.0, 2.0, 2.0));
+
+        let face = solid.faces()[5].clone(); // top face (+Z)
+        let after = solid.loop_ref(face.outer_loop).first_coedge;
+        let loop_before = solid.loop_coedges(face.outer_loop).len();
+
+        let (spike_v, spike_e) = solid.mev(after, Vec3::new(0.0, 0.0, 1.5));
+
+        assert_eq!(solid.live_vertices().count(), 9);
+        assert_eq!(solid.live_edges().count(), 13);
+        assert_eq!(solid.live_faces().count(), 6);
+        assert_eq!(solid.loop_coedges(face.outer_loop).len(), loop_before + 2);
+
+        // The forward coedge of the spike ends at spike_v
+        let c_fwd = solid
+            .edge(spike_e)
+            .coedges
+            .iter()
+            .copied()
+            .find(|&c| solid.coedge(c).end == spike_v)
+            .unwrap();
+
+        solid.kev(c_fwd);
+
+        assert_eq!(solid.live_vertices().count(), 8);
+        assert_eq!(solid.live_edges().count(), 12);
+        assert_eq!(solid.loop_coedges(face.outer_loop).len(), loop_before);
+        validate_solid(&solid).expect("kev should restore a valid cuboid");
+    }
+
+    /// mef splits a quad face into two triangles; kef merges them back.
+    #[test]
+    fn mef_kef_roundtrip() {
+        let mut solid = cuboid(Vec3::new(2.0, 2.0, 2.0));
+        validate_solid(&solid).unwrap();
+
+        let face = solid.faces()[0].clone(); // bottom face (-Z)
+        let coedges = solid.loop_coedges(face.outer_loop);
+        assert_eq!(coedges.len(), 4);
+
+        // Split the quad diagonally: coedge[0].start → coedge[2].start
+        let (split_edge, new_face) = solid.mef(coedges[0], coedges[2]);
+
+        assert_eq!(solid.live_edges().count(), 13);
+        assert_eq!(solid.live_faces().count(), 7);
+        assert_eq!(solid.euler_characteristic(), 2);
+        assert_eq!(solid.loop_coedges(solid.faces()[0].outer_loop).len(), 3);
+        assert_eq!(solid.loop_coedges(solid.face(new_face).outer_loop).len(), 3);
+
+        solid.kef(split_edge);
+
+        assert_eq!(solid.live_edges().count(), 12);
+        assert_eq!(solid.live_faces().count(), 6);
+        assert_eq!(solid.euler_characteristic(), 2);
+        validate_solid(&solid).expect("kef should restore a valid cuboid");
+    }
+
+    /// kemr splits a face's loop into outer + inner (a hole); mekr is its inverse.
+    ///
+    /// Setup: build a square face with a smaller inner square already attached
+    /// as an inner loop (using `add_inner_loop`).  Then run mekr to bridge the
+    /// two loops into one combined loop (a "slit").  Then run kemr to separate
+    /// them back, restoring the inner loop.
+    #[test]
+    fn kemr_mekr_roundtrip() {
+        use crate::{Vec3, topology::Solid};
+
+        let mut solid = Solid::new();
+        let shell = solid.add_shell();
+
+        // Outer boundary (CCW from above): 4 × 4 square in the XY plane.
+        let outer = [
+            solid.add_vertex(Vec3::new(-2.0, -2.0, 0.0)),
+            solid.add_vertex(Vec3::new( 2.0, -2.0, 0.0)),
+            solid.add_vertex(Vec3::new( 2.0,  2.0, 0.0)),
+            solid.add_vertex(Vec3::new(-2.0,  2.0, 0.0)),
+        ];
+        let face_id = solid.add_planar_face(shell, &outer);
+
+        // Inner boundary (CW from above, i.e. reversed): 1 × 1 square.
+        let inner = [
+            solid.add_vertex(Vec3::new(-0.5,  0.5, 0.0)),
+            solid.add_vertex(Vec3::new( 0.5,  0.5, 0.0)),
+            solid.add_vertex(Vec3::new( 0.5, -0.5, 0.0)),
+            solid.add_vertex(Vec3::new(-0.5, -0.5, 0.0)),
+        ];
+        let inner_loop = solid.add_inner_loop(face_id, &inner);
+
+        assert_eq!(solid.faces()[0].inner_loops.len(), 1);
+        let edge_count_before = solid.live_edges().count();
+
+        // mekr: bridge outer loop to inner loop, absorbing the inner loop.
+        let outer_rep = solid.loop_ref(solid.faces()[0].outer_loop).first_coedge;
+        let inner_rep = solid.loop_ref(inner_loop).first_coedge;
+        let v_outer = solid.coedge(outer_rep).start;
+        let bridge_e = solid.mekr(outer_rep, inner_rep);
+
+        assert!(solid.faces()[0].inner_loops.is_empty(), "mekr should kill the inner loop");
+        assert_eq!(solid.live_edges().count(), edge_count_before + 1);
+
+        // kemr: split the slit back into outer + inner.
+        // The bridge edge's forward coedge starts at v_outer.
+        let [b0, b1] = solid.edge(bridge_e).coedges;
+        let c_kemr = if solid.coedge(b0).start == v_outer { b0 } else { b1 };
+        let restored_loop = solid.kemr(c_kemr);
+
+        assert_eq!(solid.faces()[0].inner_loops.len(), 1, "kemr should restore the inner loop");
+        assert_eq!(solid.live_edges().count(), edge_count_before, "kemr should restore edge count");
+        assert!(solid.faces()[0].inner_loops.contains(&restored_loop));
+    }
 }
