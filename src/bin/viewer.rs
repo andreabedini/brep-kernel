@@ -240,7 +240,8 @@ impl ViewportRenderer {
             &shader,
             target_format,
             wgpu::PrimitiveTopology::TriangleList,
-            Some(wgpu::Face::Back),
+            None,
+            false,
         );
         let edge_pipeline = create_pipeline(
             device,
@@ -249,6 +250,7 @@ impl ViewportRenderer {
             target_format,
             wgpu::PrimitiveTopology::LineList,
             None,
+            true,
         );
 
         let face_vertices = face_vertices(mesh);
@@ -300,6 +302,7 @@ fn create_pipeline(
     target_format: wgpu::TextureFormat,
     topology: wgpu::PrimitiveTopology,
     cull_mode: Option<wgpu::Face>,
+    depth_write_enabled: bool,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("brep viewport pipeline"),
@@ -332,7 +335,7 @@ fn create_pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: egui_wgpu::depth_format_from_bits(24, 0)
                 .expect("24-bit depth buffer should produce a WGPU depth format"),
-            depth_write_enabled: Some(true),
+            depth_write_enabled: Some(depth_write_enabled),
             depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: Default::default(),
             bias: Default::default(),
@@ -399,7 +402,7 @@ fn face_vertices(mesh: &DisplayMesh) -> Vec<GpuVertex> {
             mesh.vertices[triangle[2]],
         );
         let shade = (0.55 + normal.dot(Vec3::new(0.25, 0.35, 0.9)).max(0.0) * 0.35).min(0.95);
-        let color = [0.20 * shade, 0.48 * shade, 0.70 * shade, 0.82];
+        let color = [0.20 * shade, 0.48 * shade, 0.70 * shade, 0.32];
         for index in triangle {
             vertices.push(GpuVertex {
                 position: vec_to_array(mesh.vertices[*index]),
