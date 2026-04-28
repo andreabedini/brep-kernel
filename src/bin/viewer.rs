@@ -72,8 +72,23 @@ impl ViewerApp {
     }
 }
 
+impl ViewerApp {
+    /// Rebuild the display mesh and GPU buffers after the solid has changed.
+    fn reload(&mut self, frame: &eframe::Frame) {
+        self.mesh = DisplayMesh::from_solid(&self.solid);
+        self.validation = validate_solid(&self.solid);
+        self.selection = None;
+        if let Some(wgpu_state) = frame.wgpu_render_state() {
+            self.renderer
+                .lock()
+                .unwrap()
+                .update_mesh(&wgpu_state.device, &self.mesh);
+        }
+    }
+}
+
 impl eframe::App for ViewerApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         egui::Panel::left("inspector")
             .resizable(false)
             .default_size(240.0)
@@ -111,6 +126,16 @@ impl eframe::App for ViewerApp {
                     self.yaw = 0.65;
                     self.pitch = 0.45;
                     self.zoom = 3.2;
+                }
+                ui.separator();
+                ui.label("Primitives");
+                if ui.button("Cuboid 2×1.4×1.2").clicked() {
+                    self.solid = cuboid(Vec3::new(2.0, 1.4, 1.2));
+                    self.reload(frame);
+                }
+                if ui.button("Cuboid (cube 1×1×1)").clicked() {
+                    self.solid = cuboid(Vec3::new(1.0, 1.0, 1.0));
+                    self.reload(frame);
                 }
             });
 
