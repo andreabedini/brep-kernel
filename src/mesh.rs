@@ -4,7 +4,9 @@ use crate::{Vec3, topology::*};
 pub struct DisplayMesh {
     pub vertices: Vec<Vec3>,
     pub triangles: Vec<[usize; 3]>,
+    pub triangle_faces: Vec<FaceId>,
     pub segments: Vec<[usize; 2]>,
+    pub segment_edges: Vec<EdgeId>,
 }
 
 impl DisplayMesh {
@@ -15,7 +17,9 @@ impl DisplayMesh {
             .map(|vertex| vertex.position)
             .collect();
         let mut triangles = Vec::new();
+        let mut triangle_faces = Vec::new();
         let mut segments = Vec::new();
+        let mut segment_edges = Vec::new();
 
         for face in solid.faces() {
             let loop_vertices = solid.loop_vertices(face.outer_loop);
@@ -23,18 +27,22 @@ impl DisplayMesh {
                 let anchor = loop_vertices[0].0;
                 for index in 1..loop_vertices.len() - 1 {
                     triangles.push([anchor, loop_vertices[index].0, loop_vertices[index + 1].0]);
+                    triangle_faces.push(face.id);
                 }
             }
         }
 
         for edge in solid.edges() {
             segments.push([edge.vertices[0].0, edge.vertices[1].0]);
+            segment_edges.push(edge.id);
         }
 
         Self {
             vertices,
             triangles,
+            triangle_faces,
             segments,
+            segment_edges,
         }
     }
 }

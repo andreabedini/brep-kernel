@@ -4,11 +4,11 @@ use brep_kernel::{
     Vec3,
     examples::cuboid,
     mesh::DisplayMesh,
-    topology::Solid,
+    topology::{EdgeId, FaceId, Solid, VertexId},
     validate::{ValidationError, validate_solid},
 };
 use eframe::{
-    egui::{self, Color32, Sense},
+    egui::{self, Color32, Pos2, Rect, Sense, Shape, Stroke},
     egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor},
     wgpu::{self, util::DeviceExt},
 };
@@ -30,12 +30,14 @@ fn main() -> eframe::Result {
 
 struct ViewerApp {
     solid: Solid,
+    mesh: DisplayMesh,
     validation: Result<(), ValidationError>,
     yaw: f32,
     pitch: f32,
     zoom: f32,
     show_faces: bool,
     show_edges: bool,
+    selection: Option<Selection>,
     renderer: Arc<ViewportRenderer>,
 }
 
@@ -49,19 +51,23 @@ impl ViewerApp {
             .as_ref()
             .expect("viewer is configured to use the WGPU renderer");
 
+        let renderer = Arc::new(ViewportRenderer::new(
+            &render_state.device,
+            render_state.target_format,
+            &mesh,
+        ));
+
         Self {
             solid,
+            mesh,
             validation,
             yaw: 0.65,
             pitch: 0.45,
             zoom: 3.2,
             show_faces: true,
             show_edges: true,
-            renderer: Arc::new(ViewportRenderer::new(
-                &render_state.device,
-                render_state.target_format,
-                &mesh,
-            )),
+            selection: None,
+            renderer,
         }
     }
 }
@@ -98,6 +104,8 @@ impl eframe::App for ViewerApp {
                 ui.add(egui::Slider::new(&mut self.yaw, -3.14..=3.14).text("yaw"));
                 ui.add(egui::Slider::new(&mut self.pitch, -1.3..=1.3).text("pitch"));
                 ui.add(egui::Slider::new(&mut self.zoom, 1.2..=6.0).text("zoom"));
+                ui.separator();
+                ui.label(selection_label(self.selection));
 
                 if ui.button("reset view").clicked() {
                     self.yaw = 0.65;
@@ -107,12 +115,18 @@ impl eframe::App for ViewerApp {
             });
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
-            let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
+            let (rect, response) =
+                ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
             if response.dragged() {
                 let delta = response.drag_delta();
                 self.yaw += delta.x * 0.008;
                 self.pitch = (self.pitch + delta.y * 0.008).clamp(-1.3, 1.3);
                 ui.ctx().request_repaint();
+            }
+            if response.clicked() {
+                self.selection = response
+                    .interact_pointer_pos()
+                    .and_then(|position| self.pick(rect, position));
             }
 
             ui.painter()
@@ -131,7 +145,149 @@ impl eframe::App for ViewerApp {
                     },
                 },
             ));
+            self.paint_selection(ui.painter(), rect);
         });
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Selection {
+    Vertex(VertexId),
+    Edge(EdgeId),
+    Face(FaceId),
+}
+
+fn selection_label(selection: Option<Selection>) -> String {
+    match selection {
+        Some(Selection::Vertex(id)) => format!("selected vertex: {}", id.0),
+        Some(Selection::Edge(id)) => format!("selected edge: {}", id.0),
+        Some(Selection::Face(id)) => format!("selected face: {}", id.0),
+        None => "selected: none".to_owned(),
+    }
+}
+
+impl ViewerApp {
+    fn pick(&self, rect: Rect, position: Pos2) -> Option<Selection> {
+        let projected = self.projected_vertices(rect);
+
+        let vertex_hit = projected
+            .iter()
+            .enumerate()
+            .filter(|(_, projected)| projected.visible)
+            .map(|(index, projected)| {
+                (
+                    Selection::Vertex(VertexId(index)),
+                    projected.pos.distance(position),
+                    projected.depth,
+                )
+            })
+            .filter(|(_, distance, _)| *distance <= 10.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((selection, _, _)) = vertex_hit {
+            return Some(selection);
+        }
+
+        let edge_hit = self
+            .mesh
+            .segments
+            .iter()
+            .zip(self.mesh.segment_edges.iter().copied())
+            .filter_map(|(segment, edge)| {
+                let a = projected[segment[0]];
+                let b = projected[segment[1]];
+                (a.visible && b.visible).then(|| {
+                    (
+                        Selection::Edge(edge),
+                        distance_to_segment(position, a.pos, b.pos),
+                        a.depth.min(b.depth),
+                    )
+                })
+            })
+            .filter(|(_, distance, _)| *distance <= 8.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((selection, _, _)) = edge_hit {
+            return Some(selection);
+        }
+
+        self.mesh
+            .triangles
+            .iter()
+            .zip(self.mesh.triangle_faces.iter().copied())
+            .filter_map(|(triangle, face)| {
+                let a = projected[triangle[0]];
+                let b = projected[triangle[1]];
+                let c = projected[triangle[2]];
+                (a.visible
+                    && b.visible
+                    && c.visible
+                    && point_in_triangle(position, a.pos, b.pos, c.pos))
+                .then(|| (Selection::Face(face), a.depth.min(b.depth).min(c.depth)))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(selection, _)| selection)
+    }
+
+    fn paint_selection(&self, painter: &egui::Painter, rect: Rect) {
+        let Some(selection) = self.selection else {
+            return;
+        };
+        let projected = self.projected_vertices(rect);
+        let highlight = Color32::from_rgb(245, 185, 45);
+
+        match selection {
+            Selection::Vertex(id) => {
+                let vertex = projected[id.0];
+                if vertex.visible {
+                    painter.circle_filled(vertex.pos, 6.0, highlight);
+                    painter.circle_stroke(vertex.pos, 8.0, Stroke::new(2.0, Color32::BLACK));
+                }
+            }
+            Selection::Edge(id) => {
+                let edge = self.solid.edge(id);
+                let a = projected[edge.vertices[0].0];
+                let b = projected[edge.vertices[1].0];
+                if a.visible && b.visible {
+                    painter.line_segment([a.pos, b.pos], Stroke::new(5.0, highlight));
+                    painter.line_segment([a.pos, b.pos], Stroke::new(2.0, Color32::BLACK));
+                }
+            }
+            Selection::Face(id) => {
+                for (triangle, face) in self.mesh.triangles.iter().zip(&self.mesh.triangle_faces) {
+                    if *face != id {
+                        continue;
+                    }
+                    let points = vec![
+                        projected[triangle[0]].pos,
+                        projected[triangle[1]].pos,
+                        projected[triangle[2]].pos,
+                    ];
+                    if projected[triangle[0]].visible
+                        && projected[triangle[1]].visible
+                        && projected[triangle[2]].visible
+                    {
+                        painter.add(Shape::convex_polygon(
+                            points,
+                            Color32::from_rgba_unmultiplied(245, 185, 45, 60),
+                            Stroke::new(2.0, highlight),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    fn projected_vertices(&self, rect: Rect) -> Vec<ProjectedVertex> {
+        let aspect = if rect.height() > 0.0 {
+            (rect.width() / rect.height()).max(0.1)
+        } else {
+            1.0
+        };
+        let mvp = make_mvp(self.yaw, self.pitch, self.zoom, aspect);
+        self.mesh
+            .vertices
+            .iter()
+            .map(|vertex| project_to_screen(*vertex, mvp, rect))
+            .collect()
     }
 }
 
@@ -434,6 +590,70 @@ fn vec_to_array(v: Vec3) -> [f32; 3] {
     [v.x, v.y, v.z]
 }
 
+#[derive(Clone, Copy)]
+struct ProjectedVertex {
+    pos: Pos2,
+    depth: f32,
+    visible: bool,
+}
+
+fn project_to_screen(point: Vec3, mvp: [[f32; 4]; 4], rect: Rect) -> ProjectedVertex {
+    let clip = mat4_transform(mvp, [point.x, point.y, point.z, 1.0]);
+    if clip[3].abs() <= f32::EPSILON {
+        return ProjectedVertex {
+            pos: rect.center(),
+            depth: f32::INFINITY,
+            visible: false,
+        };
+    }
+
+    let ndc = [clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]];
+    let visible = (-1.0..=1.0).contains(&ndc[0])
+        && (-1.0..=1.0).contains(&ndc[1])
+        && (0.0..=1.0).contains(&ndc[2]);
+
+    ProjectedVertex {
+        pos: Pos2::new(
+            rect.left() + (ndc[0] + 1.0) * 0.5 * rect.width(),
+            rect.top() + (1.0 - ndc[1]) * 0.5 * rect.height(),
+        ),
+        depth: ndc[2],
+        visible,
+    }
+}
+
+fn distance_to_segment(point: Pos2, a: Pos2, b: Pos2) -> f32 {
+    let ab = b - a;
+    let ap = point - a;
+    let len_sq = ab.dot(ab);
+    if len_sq <= f32::EPSILON {
+        return point.distance(a);
+    }
+    let t = (ap.dot(ab) / len_sq).clamp(0.0, 1.0);
+    point.distance(a + ab * t)
+}
+
+fn point_in_triangle(point: Pos2, a: Pos2, b: Pos2, c: Pos2) -> bool {
+    let v0 = c - a;
+    let v1 = b - a;
+    let v2 = point - a;
+
+    let dot00 = v0.dot(v0);
+    let dot01 = v0.dot(v1);
+    let dot02 = v0.dot(v2);
+    let dot11 = v1.dot(v1);
+    let dot12 = v1.dot(v2);
+    let denom = dot00 * dot11 - dot01 * dot01;
+    if denom.abs() <= f32::EPSILON {
+        return false;
+    }
+
+    let inv = 1.0 / denom;
+    let u = (dot11 * dot02 - dot01 * dot12) * inv;
+    let v = (dot00 * dot12 - dot01 * dot02) * inv;
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0
+}
+
 fn make_mvp(yaw: f32, pitch: f32, zoom: f32, aspect: f32) -> [[f32; 4]; 4] {
     let model = mat4_mul(rotation_x(pitch), rotation_y(yaw));
     let view = translation(0.0, 0.0, -zoom);
@@ -491,6 +711,27 @@ fn mat4_mul(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
         }
     }
     out
+}
+
+fn mat4_transform(matrix: [[f32; 4]; 4], vector: [f32; 4]) -> [f32; 4] {
+    [
+        matrix[0][0] * vector[0]
+            + matrix[1][0] * vector[1]
+            + matrix[2][0] * vector[2]
+            + matrix[3][0] * vector[3],
+        matrix[0][1] * vector[0]
+            + matrix[1][1] * vector[1]
+            + matrix[2][1] * vector[2]
+            + matrix[3][1] * vector[3],
+        matrix[0][2] * vector[0]
+            + matrix[1][2] * vector[1]
+            + matrix[2][2] * vector[2]
+            + matrix[3][2] * vector[3],
+        matrix[0][3] * vector[0]
+            + matrix[1][3] * vector[1]
+            + matrix[2][3] * vector[2]
+            + matrix[3][3] * vector[3],
+    ]
 }
 
 const VIEWPORT_SHADER: &str = r#"
