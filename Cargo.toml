@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-eframe = "0.31"
+bytemuck = { version = "1.25", features = ["derive"] }
+eframe = { version = "0.31", features = ["wgpu"] }
 egui = "0.31"
 
 [lib]
