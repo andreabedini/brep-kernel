@@ -31,10 +31,57 @@ fn main() -> eframe::Result {
     )
 }
 
+/// Observed worst-case geometric deviations for the current solid.
+struct GeometryMetrics {
+    /// Largest `edge.gap` value across all edges (0 for watertight models).
+    max_edge_gap: f64,
+    /// Largest distance from any boundary vertex to its face plane.
+    max_face_deviation: f64,
+    /// Model-level tolerance used as the comparison baseline.
+    model_tolerance: f64,
+}
+
+impl GeometryMetrics {
+    fn compute(solid: &Solid) -> Self {
+        let max_edge_gap = solid
+            .edges()
+            .iter()
+            .map(|e| e.gap)
+            .fold(0.0_f64, f64::max);
+
+        let max_face_deviation = solid
+            .faces()
+            .iter()
+            .flat_map(|face| {
+                solid
+                    .loop_coedges(face.outer_loop)
+                    .into_iter()
+                    .map(move |coedge_id| {
+                        solid
+                            .coedge(coedge_id)
+                            .start
+                    })
+                    .map(move |vid| {
+                        face.plane
+                            .signed_distance(solid.vertex(vid).position)
+                            .abs()
+                    })
+            })
+            .fold(0.0_f64, f64::max);
+
+        Self {
+            max_edge_gap,
+            max_face_deviation,
+            model_tolerance: solid.model_tolerance,
+        }
+    }
+}
+
 struct ViewerApp {
     solid: Solid,
     mesh: DisplayMesh,
     validation: Result<(), ValidationError>,
+    metrics: GeometryMetrics,
     yaw: f32,
     pitch: f32,
     zoom: f32,
@@ -48,6 +95,7 @@ impl ViewerApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let solid = cuboid(Vec3::new(2.0, 1.4, 1.2));
         let validation = validate_solid(&solid);
+        let metrics = GeometryMetrics::compute(&solid);
         let mesh = DisplayMesh::from_solid(&solid);
         let render_state = cc
             .wgpu_render_state
@@ -64,6 +112,7 @@ impl ViewerApp {
             solid,
             mesh,
             validation,
+            metrics,
             yaw: 0.65,
             pitch: 0.45,
             zoom: 3.2,
@@ -80,6 +129,7 @@ impl ViewerApp {
     fn reload(&mut self, frame: &eframe::Frame) {
         self.mesh = DisplayMesh::from_solid(&self.solid);
         self.validation = validate_solid(&self.solid);
+        self.metrics = GeometryMetrics::compute(&self.solid);
         self.selection = None;
         if let Some(wgpu_state) = frame.wgpu_render_state() {
             self.renderer
@@ -116,6 +166,13 @@ impl eframe::App for ViewerApp {
                         ui.colored_label(Color32::from_rgb(190, 70, 55), format!("{error:?}"));
                     }
                 }
+                let tol = self.metrics.model_tolerance;
+                let gap = self.metrics.max_edge_gap;
+                let dev = self.metrics.max_face_deviation;
+                let gap_ratio = if tol > 0.0 { gap / tol } else { 0.0 };
+                let dev_ratio = if tol > 0.0 { dev / tol } else { 0.0 };
+                ui.label(format!("max edge gap:  {gap:.2e}  ({gap_ratio:.1}× tol)"));
+                ui.label(format!("max face dev:  {dev:.2e}  ({dev_ratio:.1}× tol)"));
                 ui.separator();
                 ui.checkbox(&mut self.show_faces, "faces");
                 ui.checkbox(&mut self.show_edges, "edges");
