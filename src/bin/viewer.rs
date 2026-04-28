@@ -557,8 +557,8 @@ fn face_vertices(mesh: &DisplayMesh) -> Vec<GpuVertex> {
             mesh.vertices[triangle[1]],
             mesh.vertices[triangle[2]],
         );
-        let shade = (0.55 + normal.dot(Vec3::new(0.25, 0.35, 0.9)).max(0.0) * 0.35).min(0.95);
-        let color = [0.20 * shade, 0.48 * shade, 0.70 * shade, 0.32];
+        let shade = ((0.55 + normal.dot(Vec3::new(0.25, 0.35, 0.9)).max(0.0) * 0.35).min(0.95)) as f32;
+        let color = [0.20 * shade, 0.48 * shade, 0.70 * shade, 0.32_f32];
         for index in triangle {
             vertices.push(GpuVertex {
                 position: vec_to_array(mesh.vertices[*index]),
@@ -587,7 +587,7 @@ fn triangle_normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
 }
 
 fn vec_to_array(v: Vec3) -> [f32; 3] {
-    [v.x, v.y, v.z]
+    [v.x as f32, v.y as f32, v.z as f32]
 }
 
 #[derive(Clone, Copy)]
@@ -598,7 +598,7 @@ struct ProjectedVertex {
 }
 
 fn project_to_screen(point: Vec3, mvp: [[f32; 4]; 4], rect: Rect) -> ProjectedVertex {
-    let clip = mat4_transform(mvp, [point.x, point.y, point.z, 1.0]);
+    let clip = mat4_transform(mvp, [point.x as f32, point.y as f32, point.z as f32, 1.0]);
     if clip[3].abs() <= f32::EPSILON {
         return ProjectedVertex {
             pos: rect.center(),

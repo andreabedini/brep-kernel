@@ -2,19 +2,19 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vec3 {
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
 }
 
 impl Vec3 {
     pub const ZERO: Self = Self::new(0.0, 0.0, 0.0);
 
-    pub const fn new(x: f32, y: f32, z: f32) -> Self {
+    pub const fn new(x: f64, y: f64, z: f64) -> Self {
         Self { x, y, z }
     }
 
-    pub fn dot(self, rhs: Self) -> f32 {
+    pub fn dot(self, rhs: Self) -> f64 {
         self.x * rhs.x + self.y * rhs.y + self.z * rhs.z
     }
 
@@ -26,7 +26,7 @@ impl Vec3 {
         )
     }
 
-    pub fn length(self) -> f32 {
+    pub fn length(self) -> f64 {
         self.dot(self).sqrt()
     }
 
@@ -35,7 +35,7 @@ impl Vec3 {
         (len > 0.0).then_some(self / len)
     }
 
-    pub fn distance_to(self, rhs: Self) -> f32 {
+    pub fn distance_to(self, rhs: Self) -> f64 {
         (self - rhs).length()
     }
 }
@@ -56,18 +56,18 @@ impl Sub for Vec3 {
     }
 }
 
-impl Mul<f32> for Vec3 {
+impl Mul<f64> for Vec3 {
     type Output = Self;
 
-    fn mul(self, rhs: f32) -> Self::Output {
+    fn mul(self, rhs: f64) -> Self::Output {
         Self::new(self.x * rhs, self.y * rhs, self.z * rhs)
     }
 }
 
-impl Div<f32> for Vec3 {
+impl Div<f64> for Vec3 {
     type Output = Self;
 
-    fn div(self, rhs: f32) -> Self::Output {
+    fn div(self, rhs: f64) -> Self::Output {
         Self::new(self.x / rhs, self.y / rhs, self.z / rhs)
     }
 }
@@ -83,7 +83,7 @@ impl Neg for Vec3 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plane {
     pub normal: Vec3,
-    pub offset: f32,
+    pub offset: f64,
 }
 
 impl Plane {
@@ -99,7 +99,7 @@ impl Plane {
         Self::new((b - a).cross(c - a), a)
     }
 
-    pub fn signed_distance(self, point: Vec3) -> f32 {
+    pub fn signed_distance(self, point: Vec3) -> f64 {
         self.normal.dot(point) + self.offset
     }
 }

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::topology::*;
 
-const DISTANCE_TOLERANCE: f32 = 1.0e-4;
+const DISTANCE_TOLERANCE: f64 = 1.0e-4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ValidationError {
@@ -18,7 +18,7 @@ pub enum ValidationError {
     NonPlanarVertex {
         face: FaceId,
         vertex: VertexId,
-        distance: f32,
+        distance: f64,
     },
     EulerCharacteristic {
         actual: isize,

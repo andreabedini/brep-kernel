@@ -60,7 +60,7 @@ pub mod examples {
 
     /// A single square lamina. This is intentionally not a closed solid, but
     /// is useful while developing face drawing and planar geometry code.
-    pub fn square_lamina(size: f32) -> Solid {
+    pub fn square_lamina(size: f64) -> Solid {
         let mut solid = Solid::new();
         let shell = solid.add_shell();
         let h = size * 0.5;
