@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use brep_kernel::{
     Vec3,
@@ -38,7 +38,7 @@ struct ViewerApp {
     show_faces: bool,
     show_edges: bool,
     selection: Option<Selection>,
-    renderer: Arc<ViewportRenderer>,
+    renderer: Arc<Mutex<ViewportRenderer>>,
 }
 
 impl ViewerApp {
@@ -51,11 +51,11 @@ impl ViewerApp {
             .as_ref()
             .expect("viewer is configured to use the WGPU renderer");
 
-        let renderer = Arc::new(ViewportRenderer::new(
+        let renderer = Arc::new(Mutex::new(ViewportRenderer::new(
             &render_state.device,
             render_state.target_format,
             &mesh,
-        ));
+        )));
 
         Self {
             solid,
@@ -302,7 +302,7 @@ struct ViewParams {
 }
 
 struct ViewportCallback {
-    renderer: Arc<ViewportRenderer>,
+    renderer: Arc<Mutex<ViewportRenderer>>,
     params: ViewParams,
 }
 
@@ -324,7 +324,7 @@ impl CallbackTrait for ViewportCallback {
             mvp: make_mvp(self.params.yaw, self.params.pitch, self.params.zoom, aspect),
         };
         queue.write_buffer(
-            &self.renderer.uniform_buffer,
+            &self.renderer.lock().unwrap().uniform_buffer,
             0,
             bytemuck::bytes_of(&uniform),
         );
@@ -337,7 +337,7 @@ impl CallbackTrait for ViewportCallback {
         render_pass: &mut wgpu::RenderPass<'static>,
         _callback_resources: &CallbackResources,
     ) {
-        self.renderer.paint(render_pass, self.params);
+        self.renderer.lock().unwrap().paint(render_pass, self.params);
     }
 }
 
@@ -432,6 +432,23 @@ impl ViewportRenderer {
             edge_vertex_buffer,
             edge_vertex_count: edge_vertices.len() as u32,
         }
+    }
+
+    fn update_mesh(&mut self, device: &wgpu::Device, mesh: &DisplayMesh) {
+        let fv = face_vertices(mesh);
+        let ev = edge_vertices(mesh);
+        self.face_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("brep viewport face vertices"),
+            contents: bytemuck::cast_slice(&fv),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        self.face_vertex_count = fv.len() as u32;
+        self.edge_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("brep viewport edge vertices"),
+            contents: bytemuck::cast_slice(&ev),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        self.edge_vertex_count = ev.len() as u32;
     }
 
     fn paint(&self, render_pass: &mut wgpu::RenderPass<'static>, params: ViewParams) {
