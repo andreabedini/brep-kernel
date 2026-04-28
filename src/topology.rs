@@ -21,6 +21,7 @@ id_type!(SolidId);
 pub struct Vertex {
     pub id: VertexId,
     pub position: Vec3,
+    pub tolerance: f64,
     pub incident_coedge: Option<CoedgeId>,
 }
 
@@ -29,6 +30,10 @@ pub struct Edge {
     pub id: EdgeId,
     pub vertices: [VertexId; 2],
     pub coedges: [CoedgeId; 2],
+    /// Euclidean distance between the geometric endpoints of the two coedges.
+    /// Zero for a watertight edge; positive for a tolerant one.
+    pub gap: f64,
+    pub tolerance: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +63,7 @@ pub struct Face {
     pub outer_loop: LoopId,
     pub inner_loops: Vec<LoopId>,
     pub plane: Plane,
+    pub tolerance: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -69,6 +75,7 @@ pub struct Shell {
 #[derive(Clone, Debug)]
 pub struct Solid {
     id: SolidId,
+    pub model_tolerance: f64,
     vertices: Vec<Vertex>,
     edges: Vec<Edge>,
     coedges: Vec<Coedge>,
@@ -82,6 +89,7 @@ impl Solid {
     pub fn new() -> Self {
         Self {
             id: SolidId(0),
+            model_tolerance: 1.0e-6,
             vertices: Vec::new(),
             edges: Vec::new(),
             coedges: Vec::new(),
@@ -101,6 +109,7 @@ impl Solid {
         self.vertices.push(Vertex {
             id,
             position,
+            tolerance: self.model_tolerance,
             incident_coedge: None,
         });
         id
@@ -151,6 +160,7 @@ impl Solid {
             outer_loop: loop_id,
             inner_loops: Vec::new(),
             plane,
+            tolerance: self.model_tolerance,
         });
         self.shells[shell.0].faces.push(face);
 
@@ -290,6 +300,8 @@ impl Solid {
             id: edge,
             vertices: [start, end],
             coedges: [coedge_forward, coedge_reverse],
+            gap: 0.0,
+            tolerance: self.model_tolerance,
         });
         self.coedges.push(Coedge {
             id: coedge_forward,
