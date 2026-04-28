@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use brep_kernel::{
     Vec3,
@@ -152,6 +155,12 @@ impl eframe::App for ViewerApp {
                 self.selection = response
                     .interact_pointer_pos()
                     .and_then(|position| self.pick(rect, position));
+                if let Some(wgpu_state) = frame.wgpu_render_state() {
+                    self.renderer
+                        .lock()
+                        .unwrap()
+                        .update_selection(&wgpu_state.device, &self.mesh, self.selection);
+                }
             }
 
             ui.painter()
@@ -434,8 +443,8 @@ impl ViewportRenderer {
             true,
         );
 
-        let face_vertices = face_vertices(mesh);
-        let edge_vertices = edge_vertices(mesh);
+        let face_vertices = face_vertices(mesh, &HashMap::new());
+        let edge_vertices = edge_vertices(mesh, &HashMap::new());
         let face_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("brep viewport face vertices"),
             contents: bytemuck::cast_slice(&face_vertices),
@@ -460,8 +469,33 @@ impl ViewportRenderer {
     }
 
     fn update_mesh(&mut self, device: &wgpu::Device, mesh: &DisplayMesh) {
-        let fv = face_vertices(mesh);
-        let ev = edge_vertices(mesh);
+        let fv = face_vertices(mesh, &HashMap::new());
+        let ev = edge_vertices(mesh, &HashMap::new());
+        self.face_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("brep viewport face vertices"),
+            contents: bytemuck::cast_slice(&fv),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        self.face_vertex_count = fv.len() as u32;
+        self.edge_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("brep viewport edge vertices"),
+            contents: bytemuck::cast_slice(&ev),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        self.edge_vertex_count = ev.len() as u32;
+    }
+
+    fn update_selection(&mut self, device: &wgpu::Device, mesh: &DisplayMesh, selection: Option<Selection>) {
+        let mut face_colors: HashMap<FaceId, [f32; 4]> = HashMap::new();
+        let mut edge_colors: HashMap<EdgeId, [f32; 4]> = HashMap::new();
+        const HIGHLIGHT: [f32; 4] = [0.96, 0.72, 0.18, 0.70];
+        match selection {
+            Some(Selection::Face(id)) => { face_colors.insert(id, HIGHLIGHT); }
+            Some(Selection::Edge(id)) => { edge_colors.insert(id, HIGHLIGHT); }
+            _ => {}
+        }
+        let fv = face_vertices(mesh, &face_colors);
+        let ev = edge_vertices(mesh, &edge_colors);
         self.face_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("brep viewport face vertices"),
             contents: bytemuck::cast_slice(&fv),
@@ -591,16 +625,20 @@ impl Uniforms {
     }
 }
 
-fn face_vertices(mesh: &DisplayMesh) -> Vec<GpuVertex> {
+fn face_vertices(mesh: &DisplayMesh, color_overrides: &HashMap<FaceId, [f32; 4]>) -> Vec<GpuVertex> {
     let mut vertices = Vec::with_capacity(mesh.triangles.len() * 3);
-    for triangle in &mesh.triangles {
-        let normal = triangle_normal(
-            mesh.vertices[triangle[0]],
-            mesh.vertices[triangle[1]],
-            mesh.vertices[triangle[2]],
-        );
-        let shade = ((0.55 + normal.dot(Vec3::new(0.25, 0.35, 0.9)).max(0.0) * 0.35).min(0.95)) as f32;
-        let color = [0.20 * shade, 0.48 * shade, 0.70 * shade, 0.32_f32];
+    for (triangle, &face_id) in mesh.triangles.iter().zip(mesh.triangle_faces.iter()) {
+        let color = if let Some(&override_color) = color_overrides.get(&face_id) {
+            override_color
+        } else {
+            let normal = triangle_normal(
+                mesh.vertices[triangle[0]],
+                mesh.vertices[triangle[1]],
+                mesh.vertices[triangle[2]],
+            );
+            let shade = ((0.55 + normal.dot(Vec3::new(0.25, 0.35, 0.9)).max(0.0) * 0.35).min(0.95)) as f32;
+            [0.20 * shade, 0.48 * shade, 0.70 * shade, 0.32_f32]
+        };
         for index in triangle {
             vertices.push(GpuVertex {
                 position: vec_to_array(mesh.vertices[*index]),
@@ -611,13 +649,17 @@ fn face_vertices(mesh: &DisplayMesh) -> Vec<GpuVertex> {
     vertices
 }
 
-fn edge_vertices(mesh: &DisplayMesh) -> Vec<GpuVertex> {
+fn edge_vertices(mesh: &DisplayMesh, color_overrides: &HashMap<EdgeId, [f32; 4]>) -> Vec<GpuVertex> {
     let mut vertices = Vec::with_capacity(mesh.segments.len() * 2);
-    for segment in &mesh.segments {
+    for (segment, &edge_id) in mesh.segments.iter().zip(mesh.segment_edges.iter()) {
+        let color = color_overrides
+            .get(&edge_id)
+            .copied()
+            .unwrap_or([0.07, 0.09, 0.10, 1.0]);
         for index in segment {
             vertices.push(GpuVertex {
                 position: vec_to_array(mesh.vertices[*index]),
-                color: [0.07, 0.09, 0.10, 1.0],
+                color,
             });
         }
     }
