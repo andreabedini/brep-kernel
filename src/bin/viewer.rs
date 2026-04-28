@@ -67,11 +67,11 @@ impl ViewerApp {
 }
 
 impl eframe::App for ViewerApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        egui::SidePanel::left("inspector")
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::Panel::left("inspector")
             .resizable(false)
-            .default_width(240.0)
-            .show(ctx, |ui| {
+            .default_size(240.0)
+            .show_inside(ui, |ui| {
                 ui.heading("Kernel");
                 ui.separator();
                 ui.label(format!("vertices: {}", self.solid.vertices().len()));
@@ -106,13 +106,13 @@ impl eframe::App for ViewerApp {
                 }
             });
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show_inside(ui, |ui| {
             let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
             if response.dragged() {
                 let delta = response.drag_delta();
                 self.yaw += delta.x * 0.008;
                 self.pitch = (self.pitch + delta.y * 0.008).clamp(-1.3, 1.3);
-                ctx.request_repaint();
+                ui.ctx().request_repaint();
             }
 
             ui.painter()
@@ -230,8 +230,8 @@ impl ViewportRenderer {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("brep viewport pipeline layout"),
-            bind_group_layouts: &[&bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
         });
 
         let face_pipeline = create_pipeline(
@@ -332,13 +332,13 @@ fn create_pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: egui_wgpu::depth_format_from_bits(24, 0)
                 .expect("24-bit depth buffer should produce a WGPU depth format"),
-            depth_write_enabled: true,
-            depth_compare: wgpu::CompareFunction::LessEqual,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: Default::default(),
             bias: Default::default(),
         }),
         multisample: wgpu::MultisampleState::default(),
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     })
 }
