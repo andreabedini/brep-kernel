@@ -1,0 +1,16 @@
+[package]
+name = "kernel"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = "0.31"
+egui = "0.31"
+
+[lib]
+name = "brep_kernel"
+path = "src/lib.rs"
+
+[[bin]]
+name = "brep-viewer"
+path = "src/bin/viewer.rs"

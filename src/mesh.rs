@@ -1,0 +1,40 @@
+use crate::{Vec3, topology::*};
+
+#[derive(Clone, Debug, Default)]
+pub struct DisplayMesh {
+    pub vertices: Vec<Vec3>,
+    pub triangles: Vec<[usize; 3]>,
+    pub segments: Vec<[usize; 2]>,
+}
+
+impl DisplayMesh {
+    pub fn from_solid(solid: &Solid) -> Self {
+        let vertices = solid
+            .vertices()
+            .iter()
+            .map(|vertex| vertex.position)
+            .collect();
+        let mut triangles = Vec::new();
+        let mut segments = Vec::new();
+
+        for face in solid.faces() {
+            let loop_vertices = solid.loop_vertices(face.outer_loop);
+            if loop_vertices.len() >= 3 {
+                let anchor = loop_vertices[0].0;
+                for index in 1..loop_vertices.len() - 1 {
+                    triangles.push([anchor, loop_vertices[index].0, loop_vertices[index + 1].0]);
+                }
+            }
+        }
+
+        for edge in solid.edges() {
+            segments.push([edge.vertices[0].0, edge.vertices[1].0]);
+        }
+
+        Self {
+            vertices,
+            triangles,
+            segments,
+        }
+    }
+}
