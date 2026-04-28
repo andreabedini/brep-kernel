@@ -5,7 +5,7 @@ use std::{
 
 use brep_kernel::{
     Vec3,
-    examples::cuboid,
+    examples::{cuboid, square_lamina},
     mesh::DisplayMesh,
     topology::{EdgeId, FaceId, Solid, VertexId},
     validate::{ValidationError, validate_solid},
@@ -195,6 +195,10 @@ impl eframe::App for ViewerApp {
                 }
                 if ui.button("Cuboid (cube 1×1×1)").clicked() {
                     self.solid = cuboid(Vec3::new(1.0, 1.0, 1.0));
+                    self.reload(frame);
+                }
+                if ui.button("Square lamina (2×2)").clicked() {
+                    self.solid = square_lamina(2.0);
                     self.reload(frame);
                 }
             });
