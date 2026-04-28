@@ -2,8 +2,6 @@ use std::collections::HashSet;
 
 use crate::topology::*;
 
-const DISTANCE_TOLERANCE: f64 = 1.0e-4;
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum ValidationError {
     EmptySolid,
@@ -18,7 +16,10 @@ pub enum ValidationError {
     NonPlanarVertex {
         face: FaceId,
         vertex: VertexId,
+        /// Observed distance from vertex to face plane.
         distance: f64,
+        /// Permitted tolerance for this face.
+        tolerance: f64,
     },
     EulerCharacteristic {
         actual: isize,
@@ -110,11 +111,12 @@ fn validate_loop(solid: &Solid, face: &Face, loop_id: LoopId) -> Result<(), Vali
             .plane
             .signed_distance(solid.vertex(coedge.start).position)
             .abs();
-        if distance > DISTANCE_TOLERANCE {
+        if distance > face.tolerance {
             return Err(ValidationError::NonPlanarVertex {
                 face: face.id,
                 vertex: coedge.start,
                 distance,
+                tolerance: face.tolerance,
             });
         }
     }
