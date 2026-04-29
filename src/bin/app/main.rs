@@ -1,20 +1,19 @@
+mod app;
+
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
 
-use brep_kernel::{
-    Vec3,
-    examples::{cuboid, square_lamina},
-    mesh::DisplayMesh,
-    topology::{EdgeId, FaceId, Solid, VertexId},
-    validate::{ValidationError, validate_solid},
-};
 use eframe::{
-    egui::{self, Color32, Pos2, Rect, Sense, Shape, Stroke},
+    egui::{self, Pos2, Rect},
     egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor},
     wgpu::{self, util::DeviceExt},
 };
+use kernel::Kernel;
+use kernel::geometry::Vec3;
+use kernel::mesh::DisplayMesh;
+use kernel::topology::{EdgeId, FaceId};
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -27,7 +26,7 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "B-rep Kernel Viewer",
         options,
-        Box::new(|cc| Ok(Box::new(ViewerApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(app::ViewerApp::new(cc)))),
     )
 }
 
@@ -42,28 +41,28 @@ struct GeometryMetrics {
 }
 
 impl GeometryMetrics {
-    fn compute(solid: &Solid) -> Self {
-        let max_edge_gap = solid
-            .edges()
+    fn compute(kernel: &Kernel) -> Self {
+        let max_edge_gap = kernel
+            .geom
+            .edge_gaps
             .iter()
-            .map(|e| e.gap)
+            .copied()
             .fold(0.0_f64, f64::max);
 
-        let max_face_deviation = solid
+        let max_face_deviation = kernel
+            .topo
             .faces()
             .iter()
             .flat_map(|face| {
-                solid
+                let plane = kernel.geom.face_plane(face.id);
+                kernel
+                    .topo
                     .loop_coedges(face.outer_loop)
                     .into_iter()
-                    .map(move |coedge_id| {
-                        solid
-                            .coedge(coedge_id)
-                            .start
-                    })
+                    .map(move |coedge_id| kernel.topo.coedge(coedge_id).start)
                     .map(move |vid| {
-                        face.plane
-                            .signed_distance(solid.vertex(vid).position)
+                        plane
+                            .signed_distance(kernel.geom.vertex_position(vid))
                             .abs()
                     })
             })
@@ -72,317 +71,8 @@ impl GeometryMetrics {
         Self {
             max_edge_gap,
             max_face_deviation,
-            model_tolerance: solid.model_tolerance,
+            model_tolerance: 1e-6,
         }
-    }
-}
-
-struct ViewerApp {
-    solid: Solid,
-    mesh: DisplayMesh,
-    validation: Result<(), ValidationError>,
-    metrics: GeometryMetrics,
-    yaw: f32,
-    pitch: f32,
-    zoom: f32,
-    show_faces: bool,
-    show_edges: bool,
-    selection: Option<Selection>,
-    renderer: Arc<Mutex<ViewportRenderer>>,
-}
-
-impl ViewerApp {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let solid = cuboid(Vec3::new(2.0, 1.4, 1.2));
-        let validation = validate_solid(&solid);
-        let metrics = GeometryMetrics::compute(&solid);
-        let mesh = DisplayMesh::from_solid(&solid);
-        let render_state = cc
-            .wgpu_render_state
-            .as_ref()
-            .expect("viewer is configured to use the WGPU renderer");
-
-        let renderer = Arc::new(Mutex::new(ViewportRenderer::new(
-            &render_state.device,
-            render_state.target_format,
-            &mesh,
-        )));
-
-        Self {
-            solid,
-            mesh,
-            validation,
-            metrics,
-            yaw: 0.65,
-            pitch: 0.45,
-            zoom: 3.2,
-            show_faces: true,
-            show_edges: true,
-            selection: None,
-            renderer,
-        }
-    }
-}
-
-impl ViewerApp {
-    /// Rebuild the display mesh and GPU buffers after the solid has changed.
-    fn reload(&mut self, frame: &eframe::Frame) {
-        self.mesh = DisplayMesh::from_solid(&self.solid);
-        self.validation = validate_solid(&self.solid);
-        self.metrics = GeometryMetrics::compute(&self.solid);
-        self.selection = None;
-        if let Some(wgpu_state) = frame.wgpu_render_state() {
-            self.renderer
-                .lock()
-                .unwrap()
-                .update_mesh(&wgpu_state.device, &self.mesh);
-        }
-    }
-}
-
-impl eframe::App for ViewerApp {
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        egui::Panel::left("inspector")
-            .resizable(false)
-            .default_size(240.0)
-            .show_inside(ui, |ui| {
-                ui.heading("Kernel");
-                ui.separator();
-                ui.label(format!("vertices: {}", self.solid.vertices().len()));
-                ui.label(format!("edges: {}", self.solid.edges().len()));
-                ui.label(format!("coedges: {}", self.solid.coedges().len()));
-                ui.label(format!("faces: {}", self.solid.faces().len()));
-                ui.label(format!("shells: {}", self.solid.shells().len()));
-                ui.label(format!(
-                    "Euler V-E+F: {}",
-                    self.solid.euler_characteristic()
-                ));
-                ui.separator();
-                match &self.validation {
-                    Ok(()) => {
-                        ui.colored_label(Color32::from_rgb(50, 145, 80), "valid closed manifold");
-                    }
-                    Err(error) => {
-                        ui.colored_label(Color32::from_rgb(190, 70, 55), format!("{error:?}"));
-                    }
-                }
-                let tol = self.metrics.model_tolerance;
-                let gap = self.metrics.max_edge_gap;
-                let dev = self.metrics.max_face_deviation;
-                let gap_ratio = if tol > 0.0 { gap / tol } else { 0.0 };
-                let dev_ratio = if tol > 0.0 { dev / tol } else { 0.0 };
-                ui.label(format!("max edge gap:  {gap:.2e}  ({gap_ratio:.1}× tol)"));
-                ui.label(format!("max face dev:  {dev:.2e}  ({dev_ratio:.1}× tol)"));
-                ui.separator();
-                ui.checkbox(&mut self.show_faces, "faces");
-                ui.checkbox(&mut self.show_edges, "edges");
-                ui.add(egui::Slider::new(&mut self.yaw, -3.14..=3.14).text("yaw"));
-                ui.add(egui::Slider::new(&mut self.pitch, -1.3..=1.3).text("pitch"));
-                ui.add(egui::Slider::new(&mut self.zoom, 1.2..=6.0).text("zoom"));
-                ui.separator();
-                ui.label(selection_label(self.selection));
-
-                if ui.button("reset view").clicked() {
-                    self.yaw = 0.65;
-                    self.pitch = 0.45;
-                    self.zoom = 3.2;
-                }
-                ui.separator();
-                ui.label("Primitives");
-                if ui.button("Cuboid 2×1.4×1.2").clicked() {
-                    self.solid = cuboid(Vec3::new(2.0, 1.4, 1.2));
-                    self.reload(frame);
-                }
-                if ui.button("Cuboid (cube 1×1×1)").clicked() {
-                    self.solid = cuboid(Vec3::new(1.0, 1.0, 1.0));
-                    self.reload(frame);
-                }
-                if ui.button("Square lamina (2×2)").clicked() {
-                    self.solid = square_lamina(2.0);
-                    self.reload(frame);
-                }
-            });
-
-        egui::CentralPanel::default().show_inside(ui, |ui| {
-            let (rect, response) =
-                ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-            if response.dragged() {
-                let delta = response.drag_delta();
-                self.yaw += delta.x * 0.008;
-                self.pitch = (self.pitch + delta.y * 0.008).clamp(-1.3, 1.3);
-                ui.ctx().request_repaint();
-            }
-            if response.clicked() {
-                self.selection = response
-                    .interact_pointer_pos()
-                    .and_then(|position| self.pick(rect, position));
-                if let Some(wgpu_state) = frame.wgpu_render_state() {
-                    self.renderer
-                        .lock()
-                        .unwrap()
-                        .update_selection(&wgpu_state.device, &self.mesh, self.selection);
-                }
-            }
-
-            ui.painter()
-                .rect_filled(rect, 0.0, Color32::from_rgb(247, 248, 245));
-            ui.painter().add(egui_wgpu::Callback::new_paint_callback(
-                rect,
-                ViewportCallback {
-                    renderer: Arc::clone(&self.renderer),
-                    params: ViewParams {
-                        yaw: self.yaw,
-                        pitch: self.pitch,
-                        zoom: self.zoom,
-                        viewport_size: [rect.width(), rect.height()],
-                        show_faces: self.show_faces,
-                        show_edges: self.show_edges,
-                    },
-                },
-            ));
-            self.paint_selection(ui.painter(), rect);
-        });
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Selection {
-    Vertex(VertexId),
-    Edge(EdgeId),
-    Face(FaceId),
-}
-
-fn selection_label(selection: Option<Selection>) -> String {
-    match selection {
-        Some(Selection::Vertex(id)) => format!("selected vertex: {}", id.0),
-        Some(Selection::Edge(id)) => format!("selected edge: {}", id.0),
-        Some(Selection::Face(id)) => format!("selected face: {}", id.0),
-        None => "selected: none".to_owned(),
-    }
-}
-
-impl ViewerApp {
-    fn pick(&self, rect: Rect, position: Pos2) -> Option<Selection> {
-        let projected = self.projected_vertices(rect);
-
-        let vertex_hit = projected
-            .iter()
-            .enumerate()
-            .filter(|(_, projected)| projected.visible)
-            .map(|(index, projected)| {
-                (
-                    Selection::Vertex(VertexId(index)),
-                    projected.pos.distance(position),
-                    projected.depth,
-                )
-            })
-            .filter(|(_, distance, _)| *distance <= 10.0)
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((selection, _, _)) = vertex_hit {
-            return Some(selection);
-        }
-
-        let edge_hit = self
-            .mesh
-            .segments
-            .iter()
-            .zip(self.mesh.segment_edges.iter().copied())
-            .filter_map(|(segment, edge)| {
-                let a = projected[segment[0]];
-                let b = projected[segment[1]];
-                (a.visible && b.visible).then(|| {
-                    (
-                        Selection::Edge(edge),
-                        distance_to_segment(position, a.pos, b.pos),
-                        a.depth.min(b.depth),
-                    )
-                })
-            })
-            .filter(|(_, distance, _)| *distance <= 8.0)
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((selection, _, _)) = edge_hit {
-            return Some(selection);
-        }
-
-        self.mesh
-            .triangles
-            .iter()
-            .zip(self.mesh.triangle_faces.iter().copied())
-            .filter_map(|(triangle, face)| {
-                let a = projected[triangle[0]];
-                let b = projected[triangle[1]];
-                let c = projected[triangle[2]];
-                (a.visible
-                    && b.visible
-                    && c.visible
-                    && point_in_triangle(position, a.pos, b.pos, c.pos))
-                .then(|| (Selection::Face(face), a.depth.min(b.depth).min(c.depth)))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(selection, _)| selection)
-    }
-
-    fn paint_selection(&self, painter: &egui::Painter, rect: Rect) {
-        let Some(selection) = self.selection else {
-            return;
-        };
-        let projected = self.projected_vertices(rect);
-        let highlight = Color32::from_rgb(245, 185, 45);
-
-        match selection {
-            Selection::Vertex(id) => {
-                let vertex = projected[id.0];
-                if vertex.visible {
-                    painter.circle_filled(vertex.pos, 6.0, highlight);
-                    painter.circle_stroke(vertex.pos, 8.0, Stroke::new(2.0, Color32::BLACK));
-                }
-            }
-            Selection::Edge(id) => {
-                let edge = self.solid.edge(id);
-                let a = projected[edge.vertices[0].0];
-                let b = projected[edge.vertices[1].0];
-                if a.visible && b.visible {
-                    painter.line_segment([a.pos, b.pos], Stroke::new(5.0, highlight));
-                    painter.line_segment([a.pos, b.pos], Stroke::new(2.0, Color32::BLACK));
-                }
-            }
-            Selection::Face(id) => {
-                for (triangle, face) in self.mesh.triangles.iter().zip(&self.mesh.triangle_faces) {
-                    if *face != id {
-                        continue;
-                    }
-                    let points = vec![
-                        projected[triangle[0]].pos,
-                        projected[triangle[1]].pos,
-                        projected[triangle[2]].pos,
-                    ];
-                    if projected[triangle[0]].visible
-                        && projected[triangle[1]].visible
-                        && projected[triangle[2]].visible
-                    {
-                        painter.add(Shape::convex_polygon(
-                            points,
-                            Color32::from_rgba_unmultiplied(245, 185, 45, 60),
-                            Stroke::new(2.0, highlight),
-                        ));
-                    }
-                }
-            }
-        }
-    }
-
-    fn projected_vertices(&self, rect: Rect) -> Vec<ProjectedVertex> {
-        let aspect = if rect.height() > 0.0 {
-            (rect.width() / rect.height()).max(0.1)
-        } else {
-            1.0
-        };
-        let mvp = make_mvp(self.yaw, self.pitch, self.zoom, aspect);
-        self.mesh
-            .vertices
-            .iter()
-            .map(|vertex| project_to_screen(*vertex, mvp, rect))
-            .collect()
     }
 }
 
@@ -432,7 +122,10 @@ impl CallbackTrait for ViewportCallback {
         render_pass: &mut wgpu::RenderPass<'static>,
         _callback_resources: &CallbackResources,
     ) {
-        self.renderer.lock().unwrap().paint(render_pass, self.params);
+        self.renderer
+            .lock()
+            .unwrap()
+            .paint(render_pass, self.params);
     }
 }
 
@@ -546,13 +239,22 @@ impl ViewportRenderer {
         self.edge_vertex_count = ev.len() as u32;
     }
 
-    fn update_selection(&mut self, device: &wgpu::Device, mesh: &DisplayMesh, selection: Option<Selection>) {
+    fn update_selection(
+        &mut self,
+        device: &wgpu::Device,
+        mesh: &DisplayMesh,
+        selection: Option<app::Selection>,
+    ) {
         let mut face_colors: HashMap<FaceId, [f32; 4]> = HashMap::new();
         let mut edge_colors: HashMap<EdgeId, [f32; 4]> = HashMap::new();
         const HIGHLIGHT: [f32; 4] = [0.96, 0.72, 0.18, 0.70];
         match selection {
-            Some(Selection::Face(id)) => { face_colors.insert(id, HIGHLIGHT); }
-            Some(Selection::Edge(id)) => { edge_colors.insert(id, HIGHLIGHT); }
+            Some(app::Selection::Face(id)) => {
+                face_colors.insert(id, HIGHLIGHT);
+            }
+            Some(app::Selection::Edge(id)) => {
+                edge_colors.insert(id, HIGHLIGHT);
+            }
             _ => {}
         }
         let fv = face_vertices(mesh, &face_colors);
@@ -686,7 +388,10 @@ impl Uniforms {
     }
 }
 
-fn face_vertices(mesh: &DisplayMesh, color_overrides: &HashMap<FaceId, [f32; 4]>) -> Vec<GpuVertex> {
+fn face_vertices(
+    mesh: &DisplayMesh,
+    color_overrides: &HashMap<FaceId, [f32; 4]>,
+) -> Vec<GpuVertex> {
     let mut vertices = Vec::with_capacity(mesh.triangles.len() * 3);
     for (triangle, &face_id) in mesh.triangles.iter().zip(mesh.triangle_faces.iter()) {
         let color = if let Some(&override_color) = color_overrides.get(&face_id) {
@@ -697,7 +402,8 @@ fn face_vertices(mesh: &DisplayMesh, color_overrides: &HashMap<FaceId, [f32; 4]>
                 mesh.vertices[triangle[1]],
                 mesh.vertices[triangle[2]],
             );
-            let shade = ((0.55 + normal.dot(Vec3::new(0.25, 0.35, 0.9)).max(0.0) * 0.35).min(0.95)) as f32;
+            let shade =
+                ((0.55 + normal.dot(Vec3::new(0.25, 0.35, 0.9)).max(0.0) * 0.35).min(0.95)) as f32;
             [0.20 * shade, 0.48 * shade, 0.70 * shade, 0.32_f32]
         };
         for index in triangle {
@@ -710,7 +416,10 @@ fn face_vertices(mesh: &DisplayMesh, color_overrides: &HashMap<FaceId, [f32; 4]>
     vertices
 }
 
-fn edge_vertices(mesh: &DisplayMesh, color_overrides: &HashMap<EdgeId, [f32; 4]>) -> Vec<GpuVertex> {
+fn edge_vertices(
+    mesh: &DisplayMesh,
+    color_overrides: &HashMap<EdgeId, [f32; 4]>,
+) -> Vec<GpuVertex> {
     let mut vertices = Vec::with_capacity(mesh.segments.len() * 2);
     for (segment, &edge_id) in mesh.segments.iter().zip(mesh.segment_edges.iter()) {
         let color = color_overrides
@@ -728,7 +437,7 @@ fn edge_vertices(mesh: &DisplayMesh, color_overrides: &HashMap<EdgeId, [f32; 4]>
 }
 
 fn triangle_normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
-    (b - a).cross(c - a).normalized().unwrap_or(Vec3::ZERO)
+    (b - a).cross(c - a).try_normalize().unwrap_or(Vec3::zero())
 }
 
 fn vec_to_array(v: Vec3) -> [f32; 3] {

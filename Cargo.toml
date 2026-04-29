@@ -7,11 +7,12 @@ edition = "2024"
 bytemuck = { version = "1.25", features = ["derive"] }
 eframe = { version = "0.34.1", features = ["wgpu"] }
 egui = "0.34.1"
+euclid = "0.22.14"
 
-[lib]
-name = "brep_kernel"
-path = "src/lib.rs"
+# [lib]
+# name = "brep_kernel"
+# path = "src/lib.rs"
 
-[[bin]]
-name = "brep-viewer"
-path = "src/bin/viewer.rs"
+# [[bin]]
+# name = "brep-viewer"
+# path = "src/bin/viewer.rs"

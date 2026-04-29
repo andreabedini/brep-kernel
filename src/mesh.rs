@@ -1,4 +1,4 @@
-use crate::{Vec3, topology::*};
+use crate::{Kernel, geometry::Vec3, topology::*};
 
 #[derive(Clone, Debug, Default)]
 pub struct DisplayMesh {
@@ -10,19 +10,23 @@ pub struct DisplayMesh {
 }
 
 impl DisplayMesh {
-    pub fn from_solid(solid: &Solid) -> Self {
-        let vertices = solid
+    pub fn from_kernel(kernel: &Kernel) -> Self {
+        let topo = &kernel.topo;
+        let geom = &kernel.geom;
+
+        let vertices = topo
             .vertices()
             .iter()
-            .map(|vertex| vertex.position)
+            .map(|v| geom.vertex_position(v.id))
             .collect();
+
         let mut triangles = Vec::new();
         let mut triangle_faces = Vec::new();
         let mut segments = Vec::new();
         let mut segment_edges = Vec::new();
 
-        for face in solid.faces() {
-            let loop_vertices = solid.loop_vertices(face.outer_loop);
+        for face in topo.faces() {
+            let loop_vertices = topo.loop_vertices(face.outer_loop);
             if loop_vertices.len() >= 3 {
                 let anchor = loop_vertices[0].0;
                 for index in 1..loop_vertices.len() - 1 {
@@ -32,7 +36,7 @@ impl DisplayMesh {
             }
         }
 
-        for edge in solid.edges() {
+        for edge in topo.edges() {
             segments.push([edge.vertices[0].0, edge.vertices[1].0]);
             segment_edges.push(edge.id);
         }

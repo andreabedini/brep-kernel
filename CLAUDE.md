@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 cargo test                   # Run all tests
-cargo run --bin brep-viewer  # Launch interactive 3D viewer
+cargo run --bin app          # Launch interactive 3D viewer
 cargo clippy                 # Lint
 cargo build                  # Build library and viewer
 ```
@@ -28,65 +28,46 @@ Keep **topology**, **geometry**, **algorithms**, and **tolerance policy** in sep
 
 ### Mutation discipline
 
-Every topology mutation goes through a named operator (`mev`, `mef`, `kev`, `kef`, `kemr`, `mekr`). Direct patching of half-edge fields is forbidden outside of `topology/operators.rs`. Operators preserve invariants; after every operator in debug builds `validate_topology()` is asserted.
+Every topology mutation goes through a named operator (`mev`, `mef`, `kev`, `kef`, `kemr`, `mekr`). Direct patching of coedge fields is forbidden outside of the `Topology` impl in `topology.rs`. Operators preserve invariants; after every operator in debug builds `validate_topology()` is asserted.
 
-### Target module layout
+### Current module layout
 
 ```
 src/
-  ids.rs              # Newtype ID handles — VertexId, HalfEdgeId, EdgeId, LoopId, FaceId, ShellId, SolidId
-  arena.rs            # Typed Vec-backed arenas indexed by newtype IDs
-
-  topology/
-    mod.rs            # Topology struct: pure incidence, no geometry
-    entities.rs       # HalfEdge, Edge, Loop, Face, Shell, Solid (IDs only, no coordinates)
-    validate.rs       # validate_topology(), validate_shell_manifoldness()
-    operators.rs      # Euler operators: mev, mef, kev, kef, kemr, mekr
-    traversal.rs      # Iterator helpers: face_halfedges(), vertex_star(), …
-
+  lib.rs              # Kernel { topo: Topology, geom: GeometryStore }; module re-exports
+  topology.rs         # Topology, all entity types (Vertex/Edge/Coedge/Loop/Face/Shell),
+                      # ID newtypes, Euler operators (mev/mef/kev/kef/kemr/mekr)
   geometry/
-    mod.rs
-    point.rs          # Point3, Vector3 as distinct types (f64)
-    curve.rs          # Curve enum + Line, Circle, Ellipse structs; EvaluateCurve trait
-    surface.rs        # Surface enum + Plane, Cylinder, Cone, Sphere, Torus; EvaluateSurface trait
-    store.rs          # GeometryStore: CurveId/SurfaceId arenas; attaches geometry to topology IDs
-
-  tolerance.rs        # Tolerance struct { vertex_merge, edge_collapse, surface_distance }
-  healing.rs          # heal(&mut Kernel, &Tolerance)
-  validate.rs         # validate_geometry_attachment(), validate_tolerances(), validate_orientation()
-
-  algorithms/
-    extrude.rs
-    split.rs
-    boolean.rs
-
-  io/
-    obj.rs            # OBJ export for debug
-    dot.rs            # Graphviz .dot topology dump
-
+    mod.rs            # Plane, Vec3 (euclid::default::Vector3D<f64>); re-exports
+    shapes.rs         # cuboid() and square_lamina() constructors
+    store.rs          # GeometryStore: vertex_positions/face_planes/edge_gaps as parallel Vecs
+  tolerance.rs        # Tolerance { vertex_merge, edge_collapse, surface_distance }
+  validate.rs         # validate_topology(), validate_geometry_attachment(), validate_kernel()
   mesh.rs             # DisplayMesh — fan-triangulated GPU representation
-  lib.rs              # Re-exports, cuboid() / square_lamina() examples, integration tests
-
-bin/viewer.rs         # egui + wgpu interactive viewer (ViewerApp, ViewportRenderer)
+  bin/
+    app/
+      main.rs         # egui app entry point
+      app.rs          # ViewerApp, ViewportRenderer
+tests/
+  tests.rs            # Integration tests
 ```
 
-### Half-edge topology
+### Topology
 
-`Topology` owns typed arenas indexed by newtype ID handles (`VertexId`, `HalfEdgeId`, `EdgeId`, `LoopId`, `FaceId`, `ShellId`, `SolidId`). The fundamental invariant is that every `Edge` owns exactly two `HalfEdge`s pointing in opposite directions; `twin`, `next`, and `prev` fields on `HalfEdge` form closed loops around each face.
+`Topology` owns plain `Vec`s of entities indexed by newtype ID handles (`VertexId`, `CoedgeId`, `EdgeId`, `LoopId`, `FaceId`, `ShellId`). The fundamental invariant is that every `Edge` owns exactly two `Coedge`s pointing in opposite directions; `twin`, `next`, and `prev` fields on `Coedge` form closed loops around each face.
 
-Key hierarchy: `Shell` → `Face` → `Loop` (outer + inner holes) → `HalfEdge` → `Edge` + `Vertex`.
+Key hierarchy: `Shell` → `Face` → `Loop` (outer + inner holes) → `Coedge` → `Edge` + `Vertex`.
 
-Topology knows nothing about geometry. Planarity, normals, distances, and EPS live in the geometry layer.
+The top-level entry point is `Kernel { topo: Topology, geom: GeometryStore }` defined in `src/lib.rs`. Topology knows nothing about geometry. Positions, normals, and EPS live in `GeometryStore`.
 
 ### Geometry layer
 
-`GeometryStore` attaches geometric data to topology IDs via parallel arenas:
-- `vertex_positions: Arena<VertexId, Point3>`
-- `edge_curves: Arena<EdgeId, (CurveId, Interval)>`
-- `face_surfaces: Arena<FaceId, SurfaceId>`
-- `coedge_geom: Arena<HalfEdgeId, CoedgeGeom>` — UV parameters, p-curves
+`GeometryStore` (`src/geometry/store.rs`) attaches geometric data to topology IDs via parallel `Vec`s:
+- `vertex_positions: Vec<Vec3>` — one entry per vertex, indexed by `VertexId.0`
+- `face_planes: Vec<Plane>` — one entry per face, indexed by `FaceId.0`
+- `edge_gaps: Vec<f64>` — observed gap per edge; `0.0` = watertight
 
-`Surface` and `Curve` are enums of named structs (`Plane`, `Cylinder`, `Line`, `Circle`, …) implementing `EvaluateSurface` / `EvaluateCurve` traits. Geometry IDs (`CurveId`, `SurfaceId`) are distinct from topology IDs.
+`Vec3` is `euclid::default::Vector3D<f64>`. `Plane` is a normal + offset. Curves, surfaces, and coedge geometry are not yet implemented.
 
 ### Validation layers
 
@@ -116,7 +97,7 @@ Pass it explicitly to algorithms: `intersect_faces(a, b, &tol)`, `kernel.heal(&t
 
 ### Viewer rendering
 
-`ViewportRenderer` (in `bin/viewer.rs`) owns two wgpu pipelines (triangles for faces, line-list for edges) and an MVP uniform buffer. The WGSL shader is embedded as a string literal. egui custom paint callbacks drive the wgpu render pass each frame.
+`ViewportRenderer` (in `src/bin/app/app.rs`) owns two wgpu pipelines (triangles for faces, line-list for edges) and an MVP uniform buffer. The WGSL shader is embedded as a string literal. egui custom paint callbacks drive the wgpu render pass each frame.
 
 ### What is intentionally missing
 

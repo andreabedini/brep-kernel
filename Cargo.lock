@@ -1610,6 +1610,7 @@ dependencies = [
  "bytemuck",
  "eframe",
  "egui",
+ "euclid",
 ]
 
 [[package]]
