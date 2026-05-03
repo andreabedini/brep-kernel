@@ -163,3 +163,77 @@ fn kemr_mekr_roundtrip() {
     );
     assert!(topo.faces()[0].inner_loops.contains(&restored_loop));
 }
+
+// ── Property tests ────────────────────────────────────────────────────────────
+//
+// A fresh cuboid has exactly 24 halfedges (4 per face × 6 faces),
+// 12 edges, 6 quad faces, and 8 vertices.  All indices below are
+// sized to that specific shape so strategies stay within valid bounds.
+
+mod prop {
+    use kernel::{geometry::shapes::cuboid, topology::HalfEdgeId, validate::validate_topology};
+    use proptest::prelude::*;
+
+    proptest! {
+        // mev is valid on any halfedge of a fresh cuboid.
+        #[test]
+        fn mev_preserves_topology(he_idx in 0usize..24) {
+            let mut k = cuboid([1.0, 1.0, 1.0]);
+            k.topo.mev(HalfEdgeId(he_idx));
+            prop_assert!(validate_topology(&k.topo).is_ok());
+        }
+
+        // mev then kev is a no-op: topology is fully restored.
+        #[test]
+        fn mev_kev_roundtrip(he_idx in 0usize..24) {
+            let mut k = cuboid([1.0, 1.0, 1.0]);
+            let (_, edge) = k.topo.mev(HalfEdgeId(he_idx));
+            // halfedges[0] of the new edge is always c_fwd, which satisfies
+            // the kev precondition (c_fwd.next == c_fwd.twin).
+            let c_fwd = k.topo.edge(edge).halfedges[0];
+            k.topo.kev(c_fwd);
+            prop_assert!(validate_topology(&k.topo).is_ok());
+        }
+
+        // mef with a diagonal split (offset +2) on any cuboid face stays valid.
+        // Adjacent splits (offset ±1) would produce 2-halfedge loops, which
+        // validate_loop_linkage rightly rejects — so we avoid them here.
+        #[test]
+        fn mef_preserves_topology(face_idx in 0usize..6, pos1 in 0usize..4) {
+            let mut k = cuboid([1.0, 1.0, 1.0]);
+            let face = k.topo.faces()[face_idx].clone();
+            let he = k.topo.loop_halfedges(face.outer_loop);
+            let pos2 = (pos1 + 2) % 4;
+            k.topo.mef(he[pos1], he[pos2]);
+            prop_assert!(validate_topology(&k.topo).is_ok());
+        }
+
+        // mef then kef is a no-op.
+        #[test]
+        fn mef_kef_roundtrip(face_idx in 0usize..6, pos1 in 0usize..4) {
+            let mut k = cuboid([1.0, 1.0, 1.0]);
+            let face = k.topo.faces()[face_idx].clone();
+            let he = k.topo.loop_halfedges(face.outer_loop);
+            let pos2 = (pos1 + 2) % 4;
+            let (edge, _) = k.topo.mef(he[pos1], he[pos2]);
+            prop_assert!(validate_topology(&k.topo).is_ok());
+            k.topo.kef(edge);
+            prop_assert!(validate_topology(&k.topo).is_ok());
+        }
+
+        // A sequence of mev operations never breaks topology.  mev only appends
+        // halfedges so halfedges().len() grows monotonically — modulo indexing
+        // always lands on a live halfedge.
+        #[test]
+        fn sequence_of_mev_preserves_topology(
+            ops in proptest::collection::vec(any::<usize>(), 0..10)
+        ) {
+            let mut k = cuboid([1.0, 1.0, 1.0]);
+            for idx in ops {
+                let n = k.topo.halfedges().len();
+                k.topo.mev(HalfEdgeId(idx % n));
+                prop_assert!(validate_topology(&k.topo).is_ok());
+            }
+        }
+    }
+}

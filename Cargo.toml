@@ -10,3 +10,6 @@ egui = "0.34.1"
 generational-arena = "0.2.9"
 glam = { version = "0.32.1", features = ["mint", "std"] }
 mint = "0.5.9"
+
+[dev-dependencies]
+proptest = "1"
