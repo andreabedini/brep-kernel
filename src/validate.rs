@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::{
     Kernel,
     tolerance::Tolerance,
-    topology::{HalfEdgeId, EdgeId, FaceId, LoopId, ShellId, Topology, VertexId},
+    topology::{EdgeId, FaceId, HalfEdgeId, LoopId, ShellId, Topology, VertexId},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,7 +107,8 @@ fn validate_loop_linkage(
         if halfedge.face != face_id {
             return Err(ValidationError::HalfEdgeFaceMismatch(halfedge_id));
         }
-        if topo.halfedge(halfedge.next).prev != halfedge_id || topo.halfedge(halfedge.prev).next != halfedge_id
+        if topo.halfedge(halfedge.next).prev != halfedge_id
+            || topo.halfedge(halfedge.prev).next != halfedge_id
         {
             return Err(ValidationError::BrokenLoopLink(halfedge_id));
         }

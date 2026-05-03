@@ -15,7 +15,11 @@ pub fn dump_dot(topo: &Topology) -> String {
 
     writeln!(buf, "digraph topology {{").unwrap();
     writeln!(buf, r#"  graph [rankdir=LR fontname="monospace"];"#).unwrap();
-    writeln!(buf, r#"  node  [shape=box fontname="monospace" fontsize=9];"#).unwrap();
+    writeln!(
+        buf,
+        r#"  node  [shape=box fontname="monospace" fontsize=9];"#
+    )
+    .unwrap();
     writeln!(buf, r#"  edge  [fontname="monospace" fontsize=8];"#).unwrap();
 
     for face in topo.live_faces() {
@@ -34,7 +38,11 @@ pub fn dump_dot(topo: &Topology) -> String {
 
             writeln!(buf, "    subgraph cluster_L{} {{", loop_id.0).unwrap();
             writeln!(buf, r#"      label="L{} ({kind})";"#, loop_id.0).unwrap();
-            writeln!(buf, r#"      style=filled; fillcolor={fill}; color={border};"#).unwrap();
+            writeln!(
+                buf,
+                r#"      style=filled; fillcolor={fill}; color={border};"#
+            )
+            .unwrap();
 
             for he_id in topo.loop_halfedges(loop_id) {
                 let he = topo.halfedge(he_id);

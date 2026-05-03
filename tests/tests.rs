@@ -11,7 +11,10 @@ fn dump_dot_topology_cuboid() {
     assert_eq!(dot.matches("[color=blue]").count(), 24);
     // 12 edges → 12 twin pairs
     assert_eq!(dot.matches("dir=both").count(), 12);
-    assert!(!dot.contains("cluster_orphan"), "cuboid should have no unassigned halfedges");
+    assert!(
+        !dot.contains("cluster_orphan"),
+        "cuboid should have no unassigned halfedges"
+    );
 }
 
 #[test]
@@ -59,7 +62,10 @@ fn mev_kev_roundtrip() {
 
     assert_eq!(kernel.topo.live_vertices().count(), 8);
     assert_eq!(kernel.topo.live_edges().count(), 12);
-    assert_eq!(kernel.topo.loop_halfedges(face.outer_loop).len(), loop_before);
+    assert_eq!(
+        kernel.topo.loop_halfedges(face.outer_loop).len(),
+        loop_before
+    );
     validate_topology(&kernel.topo).expect("kev should restore a valid cuboid");
 }
 

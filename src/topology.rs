@@ -374,7 +374,10 @@ impl Topology {
     ///
     /// ΔV = 0, ΔE = +1, ΔF = +1
     pub fn mef(&mut self, from_halfedge: HalfEdgeId, to_halfedge: HalfEdgeId) -> (EdgeId, FaceId) {
-        debug_assert_ne!(from_halfedge, to_halfedge, "mef: from and to must be distinct");
+        debug_assert_ne!(
+            from_halfedge, to_halfedge,
+            "mef: from and to must be distinct"
+        );
 
         let orig_face_id = self.halfedges[from_halfedge.0].face;
         let orig_loop_id = self.halfedges[from_halfedge.0].loop_id;

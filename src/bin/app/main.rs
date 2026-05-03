@@ -437,7 +437,7 @@ fn edge_vertices(
 }
 
 fn triangle_normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
-    (b - a).cross(c - a).try_normalize().unwrap_or(Vec3::zero())
+    (b - a).cross(c - a).try_normalize().unwrap_or(Vec3::ZERO)
 }
 
 fn vec_to_array(v: Vec3) -> [f32; 3] {

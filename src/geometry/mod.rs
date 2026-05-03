@@ -2,7 +2,7 @@ pub mod shapes;
 pub mod store;
 pub use store::GeometryStore;
 
-pub type Vec3 = euclid::default::Vector3D<f64>;
+pub type Vec3 = glam::f64::DVec3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plane {
