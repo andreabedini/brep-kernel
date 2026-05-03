@@ -1,6 +1,20 @@
 use kernel::{geometry::shapes::cuboid, topology::Topology, validate::validate_topology};
 
 #[test]
+fn dump_dot_topology_cuboid() {
+    let kernel = cuboid([1.0, 1.0, 1.0]);
+    let dot = kernel.dump_dot_topology();
+    assert!(dot.starts_with("digraph topology {"));
+    // 6 face clusters, 12 loop clusters (one per face), 24 half-edges in live set
+    assert_eq!(dot.matches("subgraph cluster_F").count(), 6);
+    assert_eq!(dot.matches("subgraph cluster_L").count(), 6);
+    assert_eq!(dot.matches("[color=blue]").count(), 24);
+    // 12 edges → 12 twin pairs
+    assert_eq!(dot.matches("dir=both").count(), 12);
+    assert!(!dot.contains("cluster_orphan"), "cuboid should have no unassigned halfedges");
+}
+
+#[test]
 fn cuboid_is_valid_closed_manifold() {
     let kernel = cuboid([2.0, 3.0, 4.0]);
     validate_topology(&kernel.topo).expect("cuboid should be topologically valid");

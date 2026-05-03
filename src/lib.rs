@@ -1,4 +1,5 @@
 pub mod geometry;
+pub mod io;
 pub mod mesh;
 pub mod tolerance;
 pub mod topology;
@@ -19,6 +20,13 @@ impl Kernel {
             topo: Topology::new(),
             geom: GeometryStore::new(),
         }
+    }
+
+    /// Render the half-edge topology as a Graphviz DOT digraph string.
+    ///
+    /// See [`io::dot::dump_dot`] for output format details.
+    pub fn dump_dot_topology(&self) -> String {
+        io::dot::dump_dot(&self.topo)
     }
 }
 

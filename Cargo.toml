@@ -8,6 +8,7 @@ bytemuck = { version = "1.25", features = ["derive"] }
 eframe = { version = "0.34.1", features = ["wgpu"] }
 egui = "0.34.1"
 euclid = "0.22.14"
+generational-arena = "0.2.9"
 
 # [lib]
 # name = "brep_kernel"
