@@ -3,18 +3,18 @@ use std::collections::HashSet;
 use crate::{
     Kernel,
     tolerance::Tolerance,
-    topology::{CoedgeId, EdgeId, FaceId, LoopId, ShellId, Topology, VertexId},
+    topology::{HalfEdgeId, EdgeId, FaceId, LoopId, ShellId, Topology, VertexId},
 };
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ValidationError {
     EmptySolid,
     EmptyShell(ShellId),
-    UnassignedCoedge(CoedgeId),
+    UnassignedHalfEdge(HalfEdgeId),
     BrokenTwin(EdgeId),
-    BrokenLoopLink(CoedgeId),
-    CoedgeLoopMismatch(CoedgeId),
-    CoedgeFaceMismatch(CoedgeId),
+    BrokenLoopLink(HalfEdgeId),
+    HalfEdgeLoopMismatch(HalfEdgeId),
+    HalfEdgeFaceMismatch(HalfEdgeId),
     OpenEdge(EdgeId),
     DegenerateLoop(LoopId),
     EulerCharacteristic {
@@ -45,12 +45,12 @@ pub fn validate_topology(topo: &Topology) -> Result<(), ValidationError> {
     }
 
     for edge in topo.live_edges() {
-        let [a, b] = edge.coedges;
-        let ca = topo.coedge(a);
-        let cb = topo.coedge(b);
+        let [a, b] = edge.halfedges;
+        let ca = topo.halfedge(a);
+        let cb = topo.halfedge(b);
 
         if ca.face.0 == usize::MAX {
-            return Err(ValidationError::UnassignedCoedge(a));
+            return Err(ValidationError::UnassignedHalfEdge(a));
         }
         if cb.face.0 == usize::MAX {
             return Err(ValidationError::OpenEdge(edge.id));
@@ -85,34 +85,34 @@ fn validate_loop_linkage(
     loop_id: LoopId,
 ) -> Result<(), ValidationError> {
     let loop_record = topo.loop_ref(loop_id);
-    let coedges = topo.loop_coedges(loop_id);
-    if coedges.len() < 3 {
+    let halfedges = topo.loop_halfedges(loop_id);
+    if halfedges.len() < 3 {
         return Err(ValidationError::DegenerateLoop(loop_id));
     }
     if loop_record.face != face_id {
-        return Err(ValidationError::CoedgeFaceMismatch(
-            loop_record.first_coedge,
+        return Err(ValidationError::HalfEdgeFaceMismatch(
+            loop_record.first_halfedge,
         ));
     }
 
-    let mut seen = HashSet::with_capacity(coedges.len());
-    for coedge_id in coedges {
-        if !seen.insert(coedge_id) {
+    let mut seen = HashSet::with_capacity(halfedges.len());
+    for halfedge_id in halfedges {
+        if !seen.insert(halfedge_id) {
             return Err(ValidationError::DegenerateLoop(loop_id));
         }
-        let coedge = topo.coedge(coedge_id);
-        if coedge.loop_id != loop_id {
-            return Err(ValidationError::CoedgeLoopMismatch(coedge_id));
+        let halfedge = topo.halfedge(halfedge_id);
+        if halfedge.loop_id != loop_id {
+            return Err(ValidationError::HalfEdgeLoopMismatch(halfedge_id));
         }
-        if coedge.face != face_id {
-            return Err(ValidationError::CoedgeFaceMismatch(coedge_id));
+        if halfedge.face != face_id {
+            return Err(ValidationError::HalfEdgeFaceMismatch(halfedge_id));
         }
-        if topo.coedge(coedge.next).prev != coedge_id || topo.coedge(coedge.prev).next != coedge_id
+        if topo.halfedge(halfedge.next).prev != halfedge_id || topo.halfedge(halfedge.prev).next != halfedge_id
         {
-            return Err(ValidationError::BrokenLoopLink(coedge_id));
+            return Err(ValidationError::BrokenLoopLink(halfedge_id));
         }
-        if topo.coedge(coedge.next).start != coedge.end {
-            return Err(ValidationError::BrokenLoopLink(coedge_id));
+        if topo.halfedge(halfedge.next).start != halfedge.end {
+            return Err(ValidationError::BrokenLoopLink(halfedge_id));
         }
     }
 
@@ -139,8 +139,8 @@ pub fn validate_geometry_attachment(
             return Err(ValidationError::MissingFacePlane(face.id));
         }
         let plane = geom.face_plane(face.id);
-        for coedge_id in topo.loop_coedges(face.outer_loop) {
-            let vid = topo.coedge(coedge_id).start;
+        for halfedge_id in topo.loop_halfedges(face.outer_loop) {
+            let vid = topo.halfedge(halfedge_id).start;
             let pos = geom.vertex_position(vid);
             let dist = plane.signed_distance(pos).abs();
             if dist > tolerance.surface_distance {

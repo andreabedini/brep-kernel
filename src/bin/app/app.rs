@@ -92,7 +92,7 @@ impl eframe::App for ViewerApp {
                 ui.separator();
                 ui.label(format!("vertices: {}", self.kernel.topo.vertices().len()));
                 ui.label(format!("edges: {}", self.kernel.topo.edges().len()));
-                ui.label(format!("coedges: {}", self.kernel.topo.coedges().len()));
+                ui.label(format!("halfedges: {}", self.kernel.topo.halfedges().len()));
                 ui.label(format!("faces: {}", self.kernel.topo.faces().len()));
                 ui.label(format!("shells: {}", self.kernel.topo.shells().len()));
                 ui.label(format!(

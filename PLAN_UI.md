@@ -118,7 +118,7 @@ A 2D `egui::Painter` area showing:
 
 This makes the abstract idea of a trimmed surface concrete: clicking a cylindrical face immediately shows its boundary in parameter space.
 
-When a half-edge is selected, the inspector also shows `t_start`, `t_end`, `uv_start`, `uv_end`, and `endpoint_residual` from its `CoedgeGeom`.
+When a half-edge is selected, the inspector also shows `t_start`, `t_end`, `uv_start`, `uv_end`, and `endpoint_residual` from its `HalfEdgeGeom`.
 
 ---
 

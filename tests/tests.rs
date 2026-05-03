@@ -19,8 +19,8 @@ fn mev_kev_roundtrip() {
     let mut kernel = cuboid([2.0, 2.0, 2.0]);
 
     let face = kernel.topo.faces()[5].clone();
-    let after = kernel.topo.loop_ref(face.outer_loop).first_coedge;
-    let loop_before = kernel.topo.loop_coedges(face.outer_loop).len();
+    let after = kernel.topo.loop_ref(face.outer_loop).first_halfedge;
+    let loop_before = kernel.topo.loop_halfedges(face.outer_loop).len();
 
     let (spike_v, spike_e) = kernel.topo.mev(after);
 
@@ -28,24 +28,24 @@ fn mev_kev_roundtrip() {
     assert_eq!(kernel.topo.live_edges().count(), 13);
     assert_eq!(kernel.topo.live_faces().count(), 6);
     assert_eq!(
-        kernel.topo.loop_coedges(face.outer_loop).len(),
+        kernel.topo.loop_halfedges(face.outer_loop).len(),
         loop_before + 2
     );
 
     let c_fwd = kernel
         .topo
         .edge(spike_e)
-        .coedges
+        .halfedges
         .iter()
         .copied()
-        .find(|&c| kernel.topo.coedge(c).end == spike_v)
+        .find(|&c| kernel.topo.halfedge(c).end == spike_v)
         .unwrap();
 
     kernel.topo.kev(c_fwd);
 
     assert_eq!(kernel.topo.live_vertices().count(), 8);
     assert_eq!(kernel.topo.live_edges().count(), 12);
-    assert_eq!(kernel.topo.loop_coedges(face.outer_loop).len(), loop_before);
+    assert_eq!(kernel.topo.loop_halfedges(face.outer_loop).len(), loop_before);
     validate_topology(&kernel.topo).expect("kev should restore a valid cuboid");
 }
 
@@ -56,10 +56,10 @@ fn mef_kef_roundtrip() {
     validate_topology(&kernel.topo).unwrap();
 
     let face = kernel.topo.faces()[0].clone();
-    let coedges = kernel.topo.loop_coedges(face.outer_loop);
-    assert_eq!(coedges.len(), 4);
+    let halfedges = kernel.topo.loop_halfedges(face.outer_loop);
+    assert_eq!(halfedges.len(), 4);
 
-    let (split_edge, new_face) = kernel.topo.mef(coedges[0], coedges[2]);
+    let (split_edge, new_face) = kernel.topo.mef(halfedges[0], halfedges[2]);
 
     assert_eq!(kernel.topo.live_edges().count(), 13);
     assert_eq!(kernel.topo.live_faces().count(), 7);
@@ -67,14 +67,14 @@ fn mef_kef_roundtrip() {
     assert_eq!(
         kernel
             .topo
-            .loop_coedges(kernel.topo.faces()[0].outer_loop)
+            .loop_halfedges(kernel.topo.faces()[0].outer_loop)
             .len(),
         3
     );
     assert_eq!(
         kernel
             .topo
-            .loop_coedges(kernel.topo.face(new_face).outer_loop)
+            .loop_halfedges(kernel.topo.face(new_face).outer_loop)
             .len(),
         3
     );
@@ -112,9 +112,9 @@ fn kemr_mekr_roundtrip() {
     assert_eq!(topo.faces()[0].inner_loops.len(), 1);
     let edge_count_before = topo.live_edges().count();
 
-    let outer_rep = topo.loop_ref(topo.faces()[0].outer_loop).first_coedge;
-    let inner_rep = topo.loop_ref(inner_loop).first_coedge;
-    let v_outer = topo.coedge(outer_rep).start;
+    let outer_rep = topo.loop_ref(topo.faces()[0].outer_loop).first_halfedge;
+    let inner_rep = topo.loop_ref(inner_loop).first_halfedge;
+    let v_outer = topo.halfedge(outer_rep).start;
     let bridge_e = topo.mekr(outer_rep, inner_rep);
 
     assert!(
@@ -123,8 +123,8 @@ fn kemr_mekr_roundtrip() {
     );
     assert_eq!(topo.live_edges().count(), edge_count_before + 1);
 
-    let [b0, b1] = topo.edge(bridge_e).coedges;
-    let c_kemr = if topo.coedge(b0).start == v_outer {
+    let [b0, b1] = topo.edge(bridge_e).halfedges;
+    let c_kemr = if topo.halfedge(b0).start == v_outer {
         b0
     } else {
         b1

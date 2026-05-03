@@ -9,7 +9,7 @@ macro_rules! id_type {
 
 id_type!(VertexId);
 id_type!(EdgeId);
-id_type!(CoedgeId);
+id_type!(HalfEdgeId);
 id_type!(LoopId);
 id_type!(FaceId);
 id_type!(ShellId);
@@ -24,33 +24,33 @@ pub struct SolidId(pub usize);
 #[derive(Clone, Debug)]
 pub struct Vertex {
     pub id: VertexId,
-    pub incident_coedge: Option<CoedgeId>,
+    pub incident_halfedge: Option<HalfEdgeId>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Edge {
     pub id: EdgeId,
     pub vertices: [VertexId; 2],
-    pub coedges: [CoedgeId; 2],
+    pub halfedges: [HalfEdgeId; 2],
 }
 
 #[derive(Clone, Debug)]
-pub struct Coedge {
+pub struct HalfEdge {
     #[allow(dead_code)]
     pub edge: EdgeId, // used by kev/kemr Euler operators
     pub start: VertexId,
     pub end: VertexId,
     pub face: FaceId,
     pub loop_id: LoopId,
-    pub twin: CoedgeId,
-    pub next: CoedgeId,
-    pub prev: CoedgeId,
+    pub twin: HalfEdgeId,
+    pub next: HalfEdgeId,
+    pub prev: HalfEdgeId,
 }
 
 #[derive(Clone, Debug)]
 pub struct Loop {
     pub face: FaceId,
-    pub first_coedge: CoedgeId,
+    pub first_halfedge: HalfEdgeId,
 }
 
 #[derive(Clone, Debug)]
@@ -78,7 +78,7 @@ pub struct Shell {
 pub struct Topology {
     vertices: Vec<Vertex>,
     edges: Vec<Edge>,
-    coedges: Vec<Coedge>,
+    halfedges: Vec<HalfEdge>,
     loops: Vec<Loop>,
     faces: Vec<Face>,
     shells: Vec<Shell>,
@@ -93,7 +93,7 @@ impl Topology {
         Self {
             vertices: Vec::new(),
             edges: Vec::new(),
-            coedges: Vec::new(),
+            halfedges: Vec::new(),
             loops: Vec::new(),
             faces: Vec::new(),
             shells: Vec::new(),
@@ -109,7 +109,7 @@ impl Topology {
         let id = VertexId(self.vertices.len());
         self.vertices.push(Vertex {
             id,
-            incident_coedge: None,
+            incident_halfedge: None,
         });
         id
     }
@@ -136,7 +136,7 @@ impl Topology {
 
         let face = FaceId(self.faces.len());
         let loop_id = LoopId(self.loops.len());
-        let mut loop_coedges = Vec::with_capacity(cycle.len());
+        let mut loop_halfedges = Vec::with_capacity(cycle.len());
 
         self.faces.push(Face {
             id: face,
@@ -152,34 +152,34 @@ impl Topology {
             .zip(cycle.iter().copied().cycle().skip(1))
             .take(cycle.len())
         {
-            let coedge = self.upsert_directed_edge(start, end, face, loop_id);
-            loop_coedges.push(coedge);
+            let halfedge = self.upsert_directed_edge(start, end, face, loop_id);
+            loop_halfedges.push(halfedge);
         }
 
-        for index in 0..loop_coedges.len() {
-            let current = loop_coedges[index];
-            let next = loop_coedges[(index + 1) % loop_coedges.len()];
-            let prev = loop_coedges[(index + loop_coedges.len() - 1) % loop_coedges.len()];
-            self.coedges[current.0].next = next;
-            self.coedges[current.0].prev = prev;
+        for index in 0..loop_halfedges.len() {
+            let current = loop_halfedges[index];
+            let next = loop_halfedges[(index + 1) % loop_halfedges.len()];
+            let prev = loop_halfedges[(index + loop_halfedges.len() - 1) % loop_halfedges.len()];
+            self.halfedges[current.0].next = next;
+            self.halfedges[current.0].prev = prev;
         }
 
         self.loops.push(Loop {
             face,
-            first_coedge: loop_coedges[0],
+            first_halfedge: loop_halfedges[0],
         });
 
         face
     }
 
     pub fn loop_vertices(&self, loop_id: LoopId) -> Vec<VertexId> {
-        let first = self.loop_ref(loop_id).first_coedge;
+        let first = self.loop_ref(loop_id).first_halfedge;
         let mut vertices = Vec::new();
         let mut current = first;
         loop {
-            let coedge = self.coedge(current);
-            vertices.push(coedge.start);
-            current = coedge.next;
+            let halfedge = self.halfedge(current);
+            vertices.push(halfedge.start);
+            current = halfedge.next;
             if current == first {
                 break;
             }
@@ -187,18 +187,18 @@ impl Topology {
         vertices
     }
 
-    pub fn loop_coedges(&self, loop_id: LoopId) -> Vec<CoedgeId> {
-        let first = self.loop_ref(loop_id).first_coedge;
-        let mut coedges = Vec::new();
+    pub fn loop_halfedges(&self, loop_id: LoopId) -> Vec<HalfEdgeId> {
+        let first = self.loop_ref(loop_id).first_halfedge;
+        let mut halfedges = Vec::new();
         let mut current = first;
         loop {
-            coedges.push(current);
-            current = self.coedge(current).next;
+            halfedges.push(current);
+            current = self.halfedge(current).next;
             if current == first {
                 break;
             }
         }
-        coedges
+        halfedges
     }
 
     pub fn euler_characteristic(&self) -> isize {
@@ -231,8 +231,8 @@ impl Topology {
         &self.edges[id.0]
     }
 
-    pub fn coedge(&self, id: CoedgeId) -> &Coedge {
-        &self.coedges[id.0]
+    pub fn halfedge(&self, id: HalfEdgeId) -> &HalfEdge {
+        &self.halfedges[id.0]
     }
 
     pub fn loop_ref(&self, id: LoopId) -> &Loop {
@@ -252,8 +252,8 @@ impl Topology {
         &self.edges
     }
 
-    pub fn coedges(&self) -> &[Coedge] {
-        &self.coedges
+    pub fn halfedges(&self) -> &[HalfEdge] {
+        &self.halfedges
     }
 
     pub fn faces(&self) -> &[Face] {
@@ -276,7 +276,7 @@ impl Topology {
             "an inner loop needs at least three vertices"
         );
         let loop_id = LoopId(self.loops.len());
-        let mut loop_coedges = Vec::with_capacity(cycle.len());
+        let mut loop_halfedges = Vec::with_capacity(cycle.len());
 
         for (start, end) in cycle
             .iter()
@@ -284,21 +284,21 @@ impl Topology {
             .zip(cycle.iter().copied().cycle().skip(1))
             .take(cycle.len())
         {
-            let coedge = self.upsert_directed_edge(start, end, face_id, loop_id);
-            loop_coedges.push(coedge);
+            let halfedge = self.upsert_directed_edge(start, end, face_id, loop_id);
+            loop_halfedges.push(halfedge);
         }
 
-        for index in 0..loop_coedges.len() {
-            let current = loop_coedges[index];
-            let next = loop_coedges[(index + 1) % loop_coedges.len()];
-            let prev = loop_coedges[(index + loop_coedges.len() - 1) % loop_coedges.len()];
-            self.coedges[current.0].next = next;
-            self.coedges[current.0].prev = prev;
+        for index in 0..loop_halfedges.len() {
+            let current = loop_halfedges[index];
+            let next = loop_halfedges[(index + 1) % loop_halfedges.len()];
+            let prev = loop_halfedges[(index + loop_halfedges.len() - 1) % loop_halfedges.len()];
+            self.halfedges[current.0].next = next;
+            self.halfedges[current.0].prev = prev;
         }
 
         self.loops.push(Loop {
             face: face_id,
-            first_coedge: loop_coedges[0],
+            first_halfedge: loop_halfedges[0],
         });
         self.faces[face_id.0].inner_loops.push(loop_id);
 
@@ -310,32 +310,32 @@ impl Topology {
     /// **mev** — Make Edge-Vertex.
     ///
     /// Inserts a new vertex and a new edge from `after.end` to that vertex,
-    /// splicing both coedges into the loop immediately after `after`.
+    /// splicing both halfedges into the loop immediately after `after`.
     /// Caller must attach a position to the new vertex in `GeometryStore`.
     ///
     /// ΔV = +1, ΔE = +1, ΔF = 0
-    pub fn mev(&mut self, after: CoedgeId) -> (VertexId, EdgeId) {
-        let face_id = self.coedges[after.0].face;
-        let loop_id = self.coedges[after.0].loop_id;
-        let start_v = self.coedges[after.0].end;
-        let old_next = self.coedges[after.0].next;
+    pub fn mev(&mut self, after: HalfEdgeId) -> (VertexId, EdgeId) {
+        let face_id = self.halfedges[after.0].face;
+        let loop_id = self.halfedges[after.0].loop_id;
+        let start_v = self.halfedges[after.0].end;
+        let old_next = self.halfedges[after.0].next;
 
         let new_v = VertexId(self.vertices.len());
         self.vertices.push(Vertex {
             id: new_v,
-            incident_coedge: None,
+            incident_halfedge: None,
         });
 
         let edge_id = EdgeId(self.edges.len());
-        let c_fwd = CoedgeId(self.coedges.len());
-        let c_bwd = CoedgeId(self.coedges.len() + 1);
+        let c_fwd = HalfEdgeId(self.halfedges.len());
+        let c_bwd = HalfEdgeId(self.halfedges.len() + 1);
 
         self.edges.push(Edge {
             id: edge_id,
             vertices: [start_v, new_v],
-            coedges: [c_fwd, c_bwd],
+            halfedges: [c_fwd, c_bwd],
         });
-        self.coedges.push(Coedge {
+        self.halfedges.push(HalfEdge {
             edge: edge_id,
             start: start_v,
             end: new_v,
@@ -345,7 +345,7 @@ impl Topology {
             prev: after,
             next: c_bwd,
         });
-        self.coedges.push(Coedge {
+        self.halfedges.push(HalfEdge {
             edge: edge_id,
             start: new_v,
             end: start_v,
@@ -356,31 +356,31 @@ impl Topology {
             next: old_next,
         });
 
-        self.coedges[after.0].next = c_fwd;
-        self.coedges[old_next.0].prev = c_bwd;
+        self.halfedges[after.0].next = c_fwd;
+        self.halfedges[old_next.0].prev = c_bwd;
 
         self.edge_lookup.insert((start_v, new_v), edge_id);
         self.edge_lookup.insert((new_v, start_v), edge_id);
-        self.vertices[new_v.0].incident_coedge = Some(c_fwd);
+        self.vertices[new_v.0].incident_halfedge = Some(c_fwd);
 
         (new_v, edge_id)
     }
 
     /// **mef** — Make Edge-Face.
     ///
-    /// Splits the face containing `from_coedge` and `to_coedge` by inserting
-    /// a new edge from `from_coedge.start` to `to_coedge.start`.
+    /// Splits the face containing `from_halfedge` and `to_halfedge` by inserting
+    /// a new edge from `from_halfedge.start` to `to_halfedge.start`.
     /// Caller must attach a plane to the new face in `GeometryStore`.
     ///
     /// ΔV = 0, ΔE = +1, ΔF = +1
-    pub fn mef(&mut self, from_coedge: CoedgeId, to_coedge: CoedgeId) -> (EdgeId, FaceId) {
-        debug_assert_ne!(from_coedge, to_coedge, "mef: from and to must be distinct");
+    pub fn mef(&mut self, from_halfedge: HalfEdgeId, to_halfedge: HalfEdgeId) -> (EdgeId, FaceId) {
+        debug_assert_ne!(from_halfedge, to_halfedge, "mef: from and to must be distinct");
 
-        let orig_face_id = self.coedges[from_coedge.0].face;
-        let orig_loop_id = self.coedges[from_coedge.0].loop_id;
+        let orig_face_id = self.halfedges[from_halfedge.0].face;
+        let orig_loop_id = self.halfedges[from_halfedge.0].loop_id;
         debug_assert_eq!(
-            self.coedges[to_coedge.0].face, orig_face_id,
-            "mef: both coedges must be on the same face"
+            self.halfedges[to_halfedge.0].face, orig_face_id,
+            "mef: both halfedges must be on the same face"
         );
         debug_assert!(
             self.faces[orig_face_id.0].inner_loops.is_empty(),
@@ -388,23 +388,23 @@ impl Topology {
         );
 
         let shell = self.faces[orig_face_id.0].shell;
-        let v_from = self.coedges[from_coedge.0].start;
-        let v_to = self.coedges[to_coedge.0].start;
-        let from_prev = self.coedges[from_coedge.0].prev;
-        let to_prev = self.coedges[to_coedge.0].prev;
+        let v_from = self.halfedges[from_halfedge.0].start;
+        let v_to = self.halfedges[to_halfedge.0].start;
+        let from_prev = self.halfedges[from_halfedge.0].prev;
+        let to_prev = self.halfedges[to_halfedge.0].prev;
 
         let new_face_id = FaceId(self.faces.len());
         let new_loop_id = LoopId(self.loops.len());
         let edge_id = EdgeId(self.edges.len());
-        let c_fwd = CoedgeId(self.coedges.len());
-        let c_bwd = CoedgeId(self.coedges.len() + 1);
+        let c_fwd = HalfEdgeId(self.halfedges.len());
+        let c_bwd = HalfEdgeId(self.halfedges.len() + 1);
 
         self.edges.push(Edge {
             id: edge_id,
             vertices: [v_from, v_to],
-            coedges: [c_fwd, c_bwd],
+            halfedges: [c_fwd, c_bwd],
         });
-        self.coedges.push(Coedge {
+        self.halfedges.push(HalfEdge {
             edge: edge_id,
             start: v_from,
             end: v_to,
@@ -412,9 +412,9 @@ impl Topology {
             loop_id: orig_loop_id,
             twin: c_bwd,
             prev: from_prev,
-            next: to_coedge,
+            next: to_halfedge,
         });
-        self.coedges.push(Coedge {
+        self.halfedges.push(HalfEdge {
             edge: edge_id,
             start: v_to,
             end: v_from,
@@ -422,29 +422,29 @@ impl Topology {
             loop_id: new_loop_id,
             twin: c_fwd,
             prev: to_prev,
-            next: from_coedge,
+            next: from_halfedge,
         });
 
-        self.coedges[from_prev.0].next = c_fwd;
-        self.coedges[to_coedge.0].prev = c_fwd;
-        self.coedges[to_prev.0].next = c_bwd;
-        self.coedges[from_coedge.0].prev = c_bwd;
+        self.halfedges[from_prev.0].next = c_fwd;
+        self.halfedges[to_halfedge.0].prev = c_fwd;
+        self.halfedges[to_prev.0].next = c_bwd;
+        self.halfedges[from_halfedge.0].prev = c_bwd;
 
-        let mut current = from_coedge;
+        let mut current = from_halfedge;
         loop {
-            self.coedges[current.0].face = new_face_id;
-            self.coedges[current.0].loop_id = new_loop_id;
+            self.halfedges[current.0].face = new_face_id;
+            self.halfedges[current.0].loop_id = new_loop_id;
             if current == to_prev {
                 break;
             }
-            current = self.coedges[current.0].next;
+            current = self.halfedges[current.0].next;
         }
 
-        self.loops[orig_loop_id.0].first_coedge = c_fwd;
+        self.loops[orig_loop_id.0].first_halfedge = c_fwd;
 
         self.loops.push(Loop {
             face: new_face_id,
-            first_coedge: c_bwd,
+            first_halfedge: c_bwd,
         });
         self.faces.push(Face {
             id: new_face_id,
@@ -462,27 +462,27 @@ impl Topology {
 
     /// **kev** — Kill Edge-Vertex.
     ///
-    /// Removes the spike whose forward coedge is `coedge`.
-    /// Precondition: `coedge.next == coedge.twin`.
+    /// Removes the spike whose forward halfedge is `halfedge`.
+    /// Precondition: `halfedge.next == halfedge.twin`.
     ///
     /// ΔV = -1, ΔE = -1, ΔF = 0
-    pub fn kev(&mut self, coedge: CoedgeId) {
-        let twin = self.coedges[coedge.0].twin;
+    pub fn kev(&mut self, halfedge: HalfEdgeId) {
+        let twin = self.halfedges[halfedge.0].twin;
         debug_assert_eq!(
-            self.coedges[coedge.0].next, twin,
-            "kev: coedge.next must equal its twin (spike precondition)"
+            self.halfedges[halfedge.0].next, twin,
+            "kev: halfedge.next must equal its twin (spike precondition)"
         );
 
-        let edge_id = self.coedges[coedge.0].edge;
-        let dead_v = self.coedges[coedge.0].end;
-        let prev = self.coedges[coedge.0].prev;
-        let after = self.coedges[twin.0].next;
+        let edge_id = self.halfedges[halfedge.0].edge;
+        let dead_v = self.halfedges[halfedge.0].end;
+        let prev = self.halfedges[halfedge.0].prev;
+        let after = self.halfedges[twin.0].next;
 
-        self.coedges[prev.0].next = after;
-        self.coedges[after.0].prev = prev;
+        self.halfedges[prev.0].next = after;
+        self.halfedges[after.0].prev = prev;
 
-        let v0 = self.coedges[coedge.0].start;
-        let v1 = self.coedges[coedge.0].end;
+        let v0 = self.halfedges[halfedge.0].start;
+        let v1 = self.halfedges[halfedge.0].end;
         self.edge_lookup.remove(&(v0, v1));
         self.edge_lookup.remove(&(v1, v0));
 
@@ -496,43 +496,43 @@ impl Topology {
     ///
     /// ΔV = 0, ΔE = -1, ΔF = -1
     pub fn kef(&mut self, edge: EdgeId) -> FaceId {
-        let [c0, c1] = self.edges[edge.0].coedges;
-        let face0 = self.coedges[c0.0].face;
-        let face1 = self.coedges[c1.0].face;
-        let loop0 = self.coedges[c0.0].loop_id;
-        debug_assert_ne!(face0, face1, "kef: coedges must be on different faces");
+        let [c0, c1] = self.edges[edge.0].halfedges;
+        let face0 = self.halfedges[c0.0].face;
+        let face1 = self.halfedges[c1.0].face;
+        let loop0 = self.halfedges[c0.0].loop_id;
+        debug_assert_ne!(face0, face1, "kef: halfedges must be on different faces");
 
-        let c0_prev = self.coedges[c0.0].prev;
-        let c0_next = self.coedges[c0.0].next;
-        let c1_prev = self.coedges[c1.0].prev;
-        let c1_next = self.coedges[c1.0].next;
+        let c0_prev = self.halfedges[c0.0].prev;
+        let c0_next = self.halfedges[c0.0].next;
+        let c1_prev = self.halfedges[c1.0].prev;
+        let c1_next = self.halfedges[c1.0].next;
 
-        let mut face1_coedges: Vec<CoedgeId> = Vec::new();
+        let mut face1_halfedges: Vec<HalfEdgeId> = Vec::new();
         let mut cur = c1_next;
         loop {
             if cur == c1 {
                 break;
             }
-            face1_coedges.push(cur);
-            cur = self.coedges[cur.0].next;
+            face1_halfedges.push(cur);
+            cur = self.halfedges[cur.0].next;
         }
 
-        self.coedges[c0_prev.0].next = c1_next;
-        self.coedges[c1_next.0].prev = c0_prev;
-        self.coedges[c1_prev.0].next = c0_next;
-        self.coedges[c0_next.0].prev = c1_prev;
+        self.halfedges[c0_prev.0].next = c1_next;
+        self.halfedges[c1_next.0].prev = c0_prev;
+        self.halfedges[c1_prev.0].next = c0_next;
+        self.halfedges[c0_next.0].prev = c1_prev;
 
-        for &ce in &face1_coedges {
-            self.coedges[ce.0].face = face0;
-            self.coedges[ce.0].loop_id = loop0;
+        for &ce in &face1_halfedges {
+            self.halfedges[ce.0].face = face0;
+            self.halfedges[ce.0].loop_id = loop0;
         }
 
-        if self.loops[loop0.0].first_coedge == c0 {
-            self.loops[loop0.0].first_coedge = c0_next;
+        if self.loops[loop0.0].first_halfedge == c0 {
+            self.loops[loop0.0].first_halfedge = c0_next;
         }
 
-        let v0 = self.coedges[c0.0].start;
-        let v1 = self.coedges[c0.0].end;
+        let v0 = self.halfedges[c0.0].start;
+        let v1 = self.halfedges[c0.0].end;
         self.edge_lookup.remove(&(v0, v1));
         self.edge_lookup.remove(&(v1, v0));
 
@@ -547,60 +547,60 @@ impl Topology {
 
     /// **kemr** — Kill Edge Make Ring.
     ///
-    /// Removes `coedge` (and its twin) from within a face, splitting the loop
+    /// Removes `halfedge` (and its twin) from within a face, splitting the loop
     /// into an outer loop and a new inner loop (hole).
     ///
     /// ΔV = 0, ΔE = -1, ΔF = 0, ΔLoops = +1
-    pub fn kemr(&mut self, coedge: CoedgeId) -> LoopId {
-        let twin = self.coedges[coedge.0].twin;
-        let face_id = self.coedges[coedge.0].face;
-        let outer_loop_id = self.coedges[coedge.0].loop_id;
+    pub fn kemr(&mut self, halfedge: HalfEdgeId) -> LoopId {
+        let twin = self.halfedges[halfedge.0].twin;
+        let face_id = self.halfedges[halfedge.0].face;
+        let outer_loop_id = self.halfedges[halfedge.0].loop_id;
         debug_assert_eq!(
-            self.coedges[twin.0].face, face_id,
-            "kemr: coedges must share a face"
+            self.halfedges[twin.0].face, face_id,
+            "kemr: halfedges must share a face"
         );
         debug_assert_eq!(
-            self.coedges[twin.0].loop_id, outer_loop_id,
-            "kemr: coedges must share a loop"
+            self.halfedges[twin.0].loop_id, outer_loop_id,
+            "kemr: halfedges must share a loop"
         );
 
-        let edge_id = self.coedges[coedge.0].edge;
-        let coedge_prev = self.coedges[coedge.0].prev;
-        let coedge_next = self.coedges[coedge.0].next;
-        let twin_prev = self.coedges[twin.0].prev;
-        let twin_next = self.coedges[twin.0].next;
+        let edge_id = self.halfedges[halfedge.0].edge;
+        let halfedge_prev = self.halfedges[halfedge.0].prev;
+        let halfedge_next = self.halfedges[halfedge.0].next;
+        let twin_prev = self.halfedges[twin.0].prev;
+        let twin_next = self.halfedges[twin.0].next;
 
-        let inner_first = coedge_next;
+        let inner_first = halfedge_next;
         let new_loop_id = LoopId(self.loops.len());
 
         let mut cur = inner_first;
         loop {
-            self.coedges[cur.0].loop_id = new_loop_id;
-            cur = self.coedges[cur.0].next;
+            self.halfedges[cur.0].loop_id = new_loop_id;
+            cur = self.halfedges[cur.0].next;
             if cur == twin {
                 break;
             }
         }
 
-        self.coedges[coedge_prev.0].next = twin_next;
-        self.coedges[twin_next.0].prev = coedge_prev;
-        self.coedges[twin_prev.0].next = inner_first;
-        self.coedges[inner_first.0].prev = twin_prev;
+        self.halfedges[halfedge_prev.0].next = twin_next;
+        self.halfedges[twin_next.0].prev = halfedge_prev;
+        self.halfedges[twin_prev.0].next = inner_first;
+        self.halfedges[inner_first.0].prev = twin_prev;
 
-        if self.loops[outer_loop_id.0].first_coedge == coedge
-            || self.loops[outer_loop_id.0].first_coedge == twin
+        if self.loops[outer_loop_id.0].first_halfedge == halfedge
+            || self.loops[outer_loop_id.0].first_halfedge == twin
         {
-            self.loops[outer_loop_id.0].first_coedge = twin_next;
+            self.loops[outer_loop_id.0].first_halfedge = twin_next;
         }
 
         self.loops.push(Loop {
             face: face_id,
-            first_coedge: inner_first,
+            first_halfedge: inner_first,
         });
         self.faces[face_id.0].inner_loops.push(new_loop_id);
 
-        let v0 = self.coedges[coedge.0].start;
-        let v1 = self.coedges[coedge.0].end;
+        let v0 = self.halfedges[halfedge.0].start;
+        let v1 = self.halfedges[halfedge.0].end;
         self.edge_lookup.remove(&(v0, v1));
         self.edge_lookup.remove(&(v1, v0));
 
@@ -616,34 +616,34 @@ impl Topology {
     /// Caller must attach a gap value to the new edge in `GeometryStore`.
     ///
     /// ΔV = 0, ΔE = +1, ΔF = 0, ΔLoops = -1
-    pub fn mekr(&mut self, outer_coedge: CoedgeId, inner_coedge: CoedgeId) -> EdgeId {
-        let face_id = self.coedges[outer_coedge.0].face;
-        let outer_loop_id = self.coedges[outer_coedge.0].loop_id;
-        let inner_loop_id = self.coedges[inner_coedge.0].loop_id;
+    pub fn mekr(&mut self, outer_halfedge: HalfEdgeId, inner_halfedge: HalfEdgeId) -> EdgeId {
+        let face_id = self.halfedges[outer_halfedge.0].face;
+        let outer_loop_id = self.halfedges[outer_halfedge.0].loop_id;
+        let inner_loop_id = self.halfedges[inner_halfedge.0].loop_id;
         debug_assert_ne!(
             outer_loop_id, inner_loop_id,
-            "mekr: coedges must be on different loops"
+            "mekr: halfedges must be on different loops"
         );
         debug_assert_eq!(
-            self.coedges[inner_coedge.0].face, face_id,
-            "mekr: coedges must be on the same face"
+            self.halfedges[inner_halfedge.0].face, face_id,
+            "mekr: halfedges must be on the same face"
         );
 
-        let v_outer = self.coedges[outer_coedge.0].start;
-        let v_inner = self.coedges[inner_coedge.0].start;
-        let outer_prev = self.coedges[outer_coedge.0].prev;
-        let inner_prev = self.coedges[inner_coedge.0].prev;
+        let v_outer = self.halfedges[outer_halfedge.0].start;
+        let v_inner = self.halfedges[inner_halfedge.0].start;
+        let outer_prev = self.halfedges[outer_halfedge.0].prev;
+        let inner_prev = self.halfedges[inner_halfedge.0].prev;
 
         let edge_id = EdgeId(self.edges.len());
-        let c_fwd = CoedgeId(self.coedges.len());
-        let c_bwd = CoedgeId(self.coedges.len() + 1);
+        let c_fwd = HalfEdgeId(self.halfedges.len());
+        let c_bwd = HalfEdgeId(self.halfedges.len() + 1);
 
         self.edges.push(Edge {
             id: edge_id,
             vertices: [v_outer, v_inner],
-            coedges: [c_fwd, c_bwd],
+            halfedges: [c_fwd, c_bwd],
         });
-        self.coedges.push(Coedge {
+        self.halfedges.push(HalfEdge {
             edge: edge_id,
             start: v_outer,
             end: v_inner,
@@ -651,9 +651,9 @@ impl Topology {
             loop_id: outer_loop_id,
             twin: c_bwd,
             prev: outer_prev,
-            next: inner_coedge,
+            next: inner_halfedge,
         });
-        self.coedges.push(Coedge {
+        self.halfedges.push(HalfEdge {
             edge: edge_id,
             start: v_inner,
             end: v_outer,
@@ -661,18 +661,18 @@ impl Topology {
             loop_id: outer_loop_id,
             twin: c_fwd,
             prev: inner_prev,
-            next: outer_coedge,
+            next: outer_halfedge,
         });
 
-        self.coedges[outer_prev.0].next = c_fwd;
-        self.coedges[inner_coedge.0].prev = c_fwd;
-        self.coedges[inner_prev.0].next = c_bwd;
-        self.coedges[outer_coedge.0].prev = c_bwd;
+        self.halfedges[outer_prev.0].next = c_fwd;
+        self.halfedges[inner_halfedge.0].prev = c_fwd;
+        self.halfedges[inner_prev.0].next = c_bwd;
+        self.halfedges[outer_halfedge.0].prev = c_bwd;
 
-        let mut cur = inner_coedge;
+        let mut cur = inner_halfedge;
         loop {
-            self.coedges[cur.0].loop_id = outer_loop_id;
-            cur = self.coedges[cur.0].next;
+            self.halfedges[cur.0].loop_id = outer_loop_id;
+            cur = self.halfedges[cur.0].next;
             if cur == c_bwd {
                 break;
             }
@@ -694,75 +694,75 @@ impl Topology {
         end: VertexId,
         face: FaceId,
         loop_id: LoopId,
-    ) -> CoedgeId {
+    ) -> HalfEdgeId {
         assert_ne!(start, end, "zero-length topological edge");
 
         if let Some(edge) = self.edge_lookup.get(&(start, end)).copied() {
-            for candidate in self.edge(edge).coedges {
-                let record = self.coedge(candidate);
+            for candidate in self.edge(edge).halfedges {
+                let record = self.halfedge(candidate);
                 if record.start == start && record.end == end {
                     assert!(
                         record.face.0 == usize::MAX,
                         "duplicate directed edge; adjacent face probably has the wrong orientation"
                     );
-                    self.assign_coedge(candidate, start, end, face, loop_id);
+                    self.assign_halfedge(candidate, start, end, face, loop_id);
                     return candidate;
                 }
             }
-            panic!("edge lookup is inconsistent with coedge endpoints");
+            panic!("edge lookup is inconsistent with halfedge endpoints");
         }
 
         let edge = EdgeId(self.edges.len());
-        let coedge_forward = CoedgeId(self.coedges.len());
-        let coedge_reverse = CoedgeId(self.coedges.len() + 1);
+        let halfedge_forward = HalfEdgeId(self.halfedges.len());
+        let halfedge_reverse = HalfEdgeId(self.halfedges.len() + 1);
 
         self.edges.push(Edge {
             id: edge,
             vertices: [start, end],
-            coedges: [coedge_forward, coedge_reverse],
+            halfedges: [halfedge_forward, halfedge_reverse],
         });
-        self.coedges.push(Coedge {
+        self.halfedges.push(HalfEdge {
             edge,
             start,
             end,
             face,
             loop_id,
-            twin: coedge_reverse,
-            next: coedge_forward,
-            prev: coedge_forward,
+            twin: halfedge_reverse,
+            next: halfedge_forward,
+            prev: halfedge_forward,
         });
-        self.coedges.push(Coedge {
+        self.halfedges.push(HalfEdge {
             edge,
             start: end,
             end: start,
             face: FaceId(usize::MAX),
             loop_id: LoopId(usize::MAX),
-            twin: coedge_forward,
-            next: coedge_reverse,
-            prev: coedge_reverse,
+            twin: halfedge_forward,
+            next: halfedge_reverse,
+            prev: halfedge_reverse,
         });
         self.edge_lookup.insert((start, end), edge);
         self.edge_lookup.insert((end, start), edge);
 
-        if self.vertices[start.0].incident_coedge.is_none() {
-            self.vertices[start.0].incident_coedge = Some(coedge_forward);
+        if self.vertices[start.0].incident_halfedge.is_none() {
+            self.vertices[start.0].incident_halfedge = Some(halfedge_forward);
         }
-        if self.vertices[end.0].incident_coedge.is_none() {
-            self.vertices[end.0].incident_coedge = Some(coedge_reverse);
+        if self.vertices[end.0].incident_halfedge.is_none() {
+            self.vertices[end.0].incident_halfedge = Some(halfedge_reverse);
         }
 
-        coedge_forward
+        halfedge_forward
     }
 
-    fn assign_coedge(
+    fn assign_halfedge(
         &mut self,
-        coedge: CoedgeId,
+        halfedge: HalfEdgeId,
         start: VertexId,
         end: VertexId,
         face: FaceId,
         loop_id: LoopId,
     ) {
-        let record = &mut self.coedges[coedge.0];
+        let record = &mut self.halfedges[halfedge.0];
         record.start = start;
         record.end = end;
         record.face = face;

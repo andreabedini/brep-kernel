@@ -57,9 +57,9 @@ impl GeometryMetrics {
                 let plane = kernel.geom.face_plane(face.id);
                 kernel
                     .topo
-                    .loop_coedges(face.outer_loop)
+                    .loop_halfedges(face.outer_loop)
                     .into_iter()
-                    .map(move |coedge_id| kernel.topo.coedge(coedge_id).start)
+                    .map(move |halfedge_id| kernel.topo.halfedge(halfedge_id).start)
                     .map(move |vid| {
                         plane
                             .signed_distance(kernel.geom.vertex_position(vid))

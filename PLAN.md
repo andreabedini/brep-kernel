@@ -76,7 +76,7 @@ struct GeometryStore {
     edge_curves:      Arena<EdgeId, (CurveId, Interval)>,
     edge_gaps:        Arena<EdgeId, f64>,          // observed gap measurement
     face_surfaces:    Arena<FaceId, SurfaceId>,
-    coedge_geom:      Arena<HalfEdgeId, CoedgeGeom>, // UV params, optional p-curve
+    halfedge_geom:      Arena<HalfEdgeId, HalfEdgeGeom>, // UV params, optional p-curve
     curves:           Arena<CurveId, Curve>,
     surfaces:         Arena<SurfaceId, Surface>,
 }
@@ -310,10 +310,10 @@ Replace fan triangulation with UV-grid sampling for curved surfaces. Fixed resol
 
 **Goal:** Edges carry their own parameter intervals; half-edges know their UV parameters on adjacent faces. Required for face splitting.
 
-### 3a. CoedgeGeom
+### 3a. HalfEdgeGeom
 
 ```rust
-struct CoedgeGeom {
+struct HalfEdgeGeom {
     t_start: f64,
     t_end: f64,
     uv_start: (f64, f64),
@@ -323,7 +323,7 @@ struct CoedgeGeom {
 }
 ```
 
-Stored in `GeometryStore::coedge_geom`. Topology traversal never needs to touch this.
+Stored in `GeometryStore::halfedge_geom`. Topology traversal never needs to touch this.
 
 ### 3b. Trimming infrastructure
 
@@ -551,7 +551,7 @@ brep-viewer/
 
 2. **Struct-per-variant enum:** Each geometry variant is a named struct (`Line`, `Circle`, `Plane`, `Cylinder`, …); the enum wraps them. Specialised code holds a concrete type; generic code matches on the enum.
 
-3. **Geometry in parallel arenas:** `CoedgeGeom`, face surfaces, and edge curves live in `GeometryStore` keyed by topology IDs, not embedded in topology structs. Topology traversal stays geometry-agnostic.
+3. **Geometry in parallel arenas:** `HalfEdgeGeom`, face surfaces, and edge curves live in `GeometryStore` keyed by topology IDs, not embedded in topology structs. Topology traversal stays geometry-agnostic.
 
 4. **Gap is never zero-by-assumption:** `edge_gap` is always computed, never assumed zero. A watertight model is one where all gaps are within tolerance — not one where gaps are hidden.
 
