@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use crate::Kernel;
+use crate::{Kernel, geometry::surface::Surface};
 
 /// Serialize the full kernel state as a JSON string for post-mortem analysis.
 ///
@@ -125,15 +125,10 @@ pub fn export_json(kernel: &Kernel) -> String {
     }
     writeln!(buf, "],").unwrap();
 
-    write!(buf, "    \"face_planes\": [").unwrap();
-    for (i, p) in geom.face_planes.iter().enumerate() {
+    write!(buf, "    \"surfaces\": [").unwrap();
+    for (i, s) in geom.surfaces.iter().enumerate() {
         sep(&mut buf, i);
-        write!(
-            buf,
-            "{{\"normal\":[{},{},{}], \"offset\":{}}}",
-            p.normal.x, p.normal.y, p.normal.z, p.offset,
-        )
-        .unwrap();
+        write!(buf, "\"{}\"", surface_tag(s)).unwrap();
     }
     writeln!(buf, "],").unwrap();
 
@@ -154,6 +149,16 @@ fn sep(buf: &mut String, i: usize) {
         buf.push_str("\n      ");
     } else {
         buf.push_str(",\n      ");
+    }
+}
+
+fn surface_tag(s: &Surface) -> &'static str {
+    match s {
+        Surface::Plane(_)    => "Plane",
+        Surface::Cylinder(_) => "Cylinder",
+        Surface::Cone(_)     => "Cone",
+        Surface::Sphere(_)   => "Sphere",
+        Surface::Torus(_)    => "Torus",
     }
 }
 

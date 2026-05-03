@@ -21,6 +21,7 @@ fn export_json_debug_cuboid() {
     assert!(json.contains("\"topology\""));
     assert!(json.contains("\"geometry\""));
     assert!(json.contains("\"vertex_positions\""));
+    assert!(json.contains("\"surfaces\""));
     assert!(json.contains("\"edge_gaps\""));
     // 8 vertices, 12 edges, 24 halfedges, 6 loops, 6 faces, 1 shell
     assert_eq!(json.matches("\"id\":").count(), 8 + 12 + 24 + 6 + 6 + 1);

@@ -136,9 +136,11 @@ pub fn validate_geometry_attachment(
     }
 
     for face in topo.live_faces() {
-        if face.id.0 >= geom.face_planes.len() {
+        if face.id.0 >= geom.surfaces.len() {
             return Err(ValidationError::MissingFacePlane(face.id));
         }
+        // Planarity check applies only to planar faces; curved faces are checked
+        // against their own surface type in a later validation pass.
         let plane = geom.face_plane(face.id);
         for halfedge_id in topo.loop_halfedges(face.outer_loop) {
             let vid = topo.halfedge(halfedge_id).start;

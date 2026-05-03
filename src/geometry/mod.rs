@@ -1,8 +1,41 @@
+pub mod curve;
 pub mod shapes;
 pub mod store;
+pub mod surface;
+
+pub use curve::{Curve, EvaluateCurve};
 pub use store::GeometryStore;
+pub use surface::{EvaluateSurface, Surface};
 
 pub type Vec3 = glam::f64::DVec3;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct CurveId(pub usize);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct SurfaceId(pub usize);
+
+/// A closed parameter interval `[start, end]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Interval {
+    pub start: f64,
+    pub end: f64,
+}
+
+impl Interval {
+    pub fn new(start: f64, end: f64) -> Self {
+        debug_assert!(start <= end, "Interval: start ({start}) must be ≤ end ({end})");
+        Self { start, end }
+    }
+
+    pub fn length(self) -> f64 {
+        self.end - self.start
+    }
+
+    pub fn contains(self, t: f64) -> bool {
+        t >= self.start && t <= self.end
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plane {

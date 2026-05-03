@@ -1,6 +1,9 @@
 use crate::{
     Kernel,
-    geometry::{Plane, Vec3},
+    geometry::{
+        Interval, Plane, Vec3,
+        curve::{Curve, EvaluateCurve, Line},
+    },
 };
 
 /// Builds a closed, outward-oriented cuboid centered at the origin.
@@ -50,13 +53,20 @@ pub fn cuboid(size: [f64; 3]) -> Kernel {
         let p1 = positions[cycle_indices[1]];
         let p2 = positions[cycle_indices[2]];
         let plane = Plane::from_points(p0, p1, p2).expect("face vertices must be non-collinear");
-        debug_assert_eq!(face_id.0, kernel.geom.face_planes.len());
+        debug_assert_eq!(face_id.0, kernel.geom.surfaces.len());
         kernel.geom.push_face_plane(plane);
     }
 
-    // Edge gaps: all zero for a watertight primitive.
-    for _ in 0..kernel.topo.edges().len() {
-        kernel.geom.push_edge_gap(0.0);
+    // Attach a Line curve + gap to every edge (in EdgeId order).
+    for edge in kernel.topo.edges() {
+        let p0 = positions[edge.vertices[0].0];
+        let p1 = positions[edge.vertices[1].0];
+        let line = Line::through(p0, p1).expect("cuboid edges must be non-degenerate");
+        let len = (p1 - p0).length();
+        let interval = Interval::new(0.0, len);
+        kernel.geom.push_edge_curve(Curve::Line(line), interval);
+        let gap = (line.point_at(interval.start) - p0).length();
+        kernel.geom.push_edge_gap(gap);
     }
 
     kernel
@@ -87,10 +97,16 @@ pub fn square_lamina(size: f64) -> Kernel {
     // Use [2,0,1] ordering to get the correct +Z outward normal.
     let plane = Plane::from_points(positions[2], positions[0], positions[1])
         .expect("square lamina vertices are non-collinear");
-    debug_assert_eq!(face_id.0, kernel.geom.face_planes.len());
+    debug_assert_eq!(face_id.0, kernel.geom.surfaces.len());
     kernel.geom.push_face_plane(plane);
 
-    for _ in 0..kernel.topo.edges().len() {
+    for edge in kernel.topo.edges() {
+        let p0 = positions[edge.vertices[0].0];
+        let p1 = positions[edge.vertices[1].0];
+        let line = Line::through(p0, p1).expect("lamina edges must be non-degenerate");
+        let len = (p1 - p0).length();
+        let interval = Interval::new(0.0, len);
+        kernel.geom.push_edge_curve(Curve::Line(line), interval);
         kernel.geom.push_edge_gap(0.0);
     }
 
