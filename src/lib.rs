@@ -28,6 +28,16 @@ impl Kernel {
     pub fn dump_dot_topology(&self) -> String {
         io::dot::dump_dot(&self.topo)
     }
+
+    /// Export as a Wavefront OBJ string for quick mesh inspection.
+    pub fn export_obj_debug(&self) -> String {
+        io::obj::export_obj(self)
+    }
+
+    /// Serialize the full kernel state as a JSON string for post-mortem analysis.
+    pub fn export_json_debug(&self) -> String {
+        io::json::export_json(self)
+    }
 }
 
 impl Default for Kernel {

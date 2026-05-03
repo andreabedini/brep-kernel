@@ -260,8 +260,24 @@ impl Topology {
         &self.faces
     }
 
+    pub fn loops(&self) -> &[Loop] {
+        &self.loops
+    }
+
     pub fn shells(&self) -> &[Shell] {
         &self.shells
+    }
+
+    pub fn is_dead_vertex(&self, id: VertexId) -> bool {
+        self.dead_vertices.contains(&id)
+    }
+
+    pub fn is_dead_edge(&self, id: EdgeId) -> bool {
+        self.dead_edges.contains(&id)
+    }
+
+    pub fn is_dead_face(&self, id: FaceId) -> bool {
+        self.dead_faces.contains(&id)
     }
 }
 

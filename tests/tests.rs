@@ -1,6 +1,32 @@
 use kernel::{geometry::shapes::cuboid, topology::Topology, validate::validate_topology};
 
 #[test]
+fn export_obj_debug_cuboid() {
+    let kernel = cuboid([1.0, 2.0, 3.0]);
+    let obj = kernel.export_obj_debug();
+    assert_eq!(obj.matches("\nv ").count(), 8, "8 vertices");
+    assert_eq!(obj.matches("\nf ").count(), 6, "6 faces");
+    // Every face line lists 4 vertex indices (quad faces).
+    for line in obj.lines().filter(|l| l.starts_with("f ")) {
+        assert_eq!(line.split_whitespace().count(), 5, "f + 4 indices: {line}");
+    }
+}
+
+#[test]
+fn export_json_debug_cuboid() {
+    let kernel = cuboid([1.0, 1.0, 1.0]);
+    let json = kernel.export_json_debug();
+    assert!(json.starts_with('{'));
+    assert!(json.trim_end().ends_with('}'));
+    assert!(json.contains("\"topology\""));
+    assert!(json.contains("\"geometry\""));
+    assert!(json.contains("\"vertex_positions\""));
+    assert!(json.contains("\"edge_gaps\""));
+    // 8 vertices, 12 edges, 24 halfedges, 6 loops, 6 faces, 1 shell
+    assert_eq!(json.matches("\"id\":").count(), 8 + 12 + 24 + 6 + 6 + 1);
+}
+
+#[test]
 fn dump_dot_topology_cuboid() {
     let kernel = cuboid([1.0, 1.0, 1.0]);
     let dot = kernel.dump_dot_topology();
