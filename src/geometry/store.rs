@@ -223,4 +223,55 @@ mod tests {
         assert_eq!(trims.len(), 1);
         assert!((trims[0].tolerance - 1e-10).abs() < 1e-20);
     }
+
+    #[test]
+    fn trimcurve_roundtrip_within_tolerance() {
+        // Straight edge on the XY plane:
+        //   3D: line from (0,0,0) to (1,0,0) along X
+        //   surface: Z=0 plane with normal +Z
+        //   2D p-curve: u=t, v=0 in the plane's UV space
+        //
+        // At any t in [0,1]: curve_3d(t) == surface(curve_2d(t)) == (t, 0, 0), so error is 0.
+        use crate::geometry::{
+            EvaluateSurface, Interval, Plane, Surface, Vec2, Vec3,
+            curve::{Curve, EvaluateCurve, Line},
+            curve2d::{Curve2d, EvaluateCurve2d, Line2d},
+        };
+
+        let curve_3d = Curve::Line(Line { origin: Vec3::ZERO, direction: Vec3::X });
+        let curve_2d = Curve2d::Line(Line2d { origin: Vec2::ZERO, direction: Vec2::X });
+        let interval = Interval::new(0.0, 1.0);
+        let surface = Surface::Plane(Plane::new(Vec3::Z, Vec3::ZERO).unwrap());
+
+        // Compute tolerance by sampling 20 points over the interval.
+        let n_samples = 20;
+        let mut max_error = 0.0_f64;
+        for i in 0..=n_samples {
+            let t = interval.start
+                + (interval.end - interval.start) * (i as f64 / n_samples as f64);
+            let p3 = curve_3d.point_at(t);
+            let uv = curve_2d.point_at(t);
+            let p_surf = surface.point_at(uv.x, uv.y);
+            max_error = max_error.max((p3 - p_surf).length());
+        }
+
+        let trim = TrimCurve {
+            curve_2d,
+            curve_3d,
+            interval,
+            tolerance: max_error + 1e-14,
+        };
+
+        // Round-trip: pick an interior point, evaluate both paths, check they agree.
+        let t = 0.37;
+        let uv = trim.curve_2d.point_at(t);
+        let p3 = trim.curve_3d.point_at(t);
+        let p_surf = surface.point_at(uv.x, uv.y);
+        let error = (p3 - p_surf).length();
+        assert!(
+            error <= trim.tolerance,
+            "round-trip error {error} exceeds tolerance {}",
+            trim.tolerance
+        );
+    }
 }
