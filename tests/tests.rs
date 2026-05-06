@@ -1,6 +1,14 @@
 use kernel::{geometry::shapes::cuboid, topology::Topology, validate::validate_topology};
 
 #[test]
+fn kernel_error_is_debug_and_display() {
+    use kernel::KernelError;
+    let e = KernelError::InvalidInput("test".to_string());
+    let _ = format!("{e:?}");
+    let _ = format!("{e}");
+}
+
+#[test]
 fn export_obj_debug_cuboid() {
     let kernel = cuboid([1.0, 2.0, 3.0]);
     let obj = kernel.export_obj_debug();
