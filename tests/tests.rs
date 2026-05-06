@@ -199,6 +199,82 @@ fn kemr_mekr_roundtrip() {
     assert!(topo.faces()[0].inner_loops.contains(&restored_loop));
 }
 
+/// Drives all six Euler operators in sequence on a cuboid, verifying topology at each step.
+///
+/// mekr/kemr intentionally create a non-closed surface (a face with a hole) so the
+/// Euler-characteristic check in validate_topology does not apply to those steps.
+/// Loop structure and incidence are verified with targeted assertions instead.
+#[test]
+fn all_operators_compose_on_cuboid() {
+    use kernel::{geometry::shapes::cuboid, validate::validate_topology};
+
+    let mut kernel = cuboid([2.0, 2.0, 2.0]);
+    validate_topology(&kernel.topo).unwrap();
+
+    // ── mev: add a spike vertex ──────────────────────────────────────────────
+    let bottom_face = kernel.topo.faces()[0].clone();
+    let bottom_he = kernel.topo.loop_halfedges(bottom_face.outer_loop)[0];
+    let (spike_v, spike_e) = kernel.topo.mev(bottom_he).unwrap();
+    validate_topology(&kernel.topo).unwrap();
+    assert_eq!(kernel.topo.live_vertices().count(), 9);
+    assert_eq!(kernel.topo.live_edges().count(), 13);
+
+    // ── kev: remove the spike ────────────────────────────────────────────────
+    // kev precondition: the halfedge we pass must be the one where .next == .twin.
+    // mev returns halfedges[0] as c_fwd (V_old → spike_v), halfedges[1] as c_bwd.
+    // c_fwd.next == c_fwd.twin (== c_bwd), satisfying the spike precondition.
+    let [c_fwd, _] = kernel.topo.edge(spike_e).halfedges;
+    let c_fwd = if kernel.topo.halfedge(c_fwd).end == spike_v { c_fwd }
+                else { kernel.topo.edge(spike_e).halfedges[1] };
+    kernel.topo.kev(c_fwd).unwrap();
+    validate_topology(&kernel.topo).unwrap();
+    assert_eq!(kernel.topo.live_vertices().count(), 8);
+    assert_eq!(kernel.topo.live_edges().count(), 12);
+
+    // ── mef: split bottom face diagonally ───────────────────────────────────
+    let bottom_face = kernel.topo.faces()[0].clone();
+    let hes = kernel.topo.loop_halfedges(bottom_face.outer_loop);
+    let (split_e, _new_face) = kernel.topo.mef(hes[0], hes[2]).unwrap();
+    validate_topology(&kernel.topo).unwrap();
+    assert_eq!(kernel.topo.live_edges().count(), 13);
+    assert_eq!(kernel.topo.live_faces().count(), 7);
+
+    // ── kef: merge the two triangles back ───────────────────────────────────
+    kernel.topo.kef(split_e).unwrap();
+    validate_topology(&kernel.topo).unwrap();
+    assert_eq!(kernel.topo.live_edges().count(), 12);
+    assert_eq!(kernel.topo.live_faces().count(), 6);
+
+    // ── mekr/kemr: bridge an inner loop then restore ─────────────────────────
+    // add_inner_loop creates a non-manifold intermediate state (both halfedges of
+    // each inner-loop edge belong to the same face), so validate_topology's
+    // Euler-characteristic check cannot be expected to hold here.  We check the
+    // structural properties that mekr and kemr are responsible for instead.
+    let bottom_face_id = kernel.topo.faces()[0].id;
+    let inner_verts: Vec<_> = (0..4).map(|_| kernel.topo.add_vertex()).collect();
+    let inner_loop = kernel.topo.add_inner_loop(bottom_face_id, &inner_verts);
+
+    let outer_he = kernel.topo.loop_halfedges(kernel.topo.face(bottom_face_id).outer_loop)[0];
+    let inner_he = kernel.topo.loop_halfedges(inner_loop)[0];
+    let edge_count_before = kernel.topo.live_edges().count();
+    let bridge_e = kernel.topo.mekr(outer_he, inner_he).unwrap();
+
+    // mekr: inner loop absorbed into outer loop, one bridge edge added.
+    assert!(kernel.topo.face(bottom_face_id).inner_loops.is_empty());
+    assert_eq!(kernel.topo.live_edges().count(), edge_count_before + 1);
+    let merged_hes = kernel.topo.loop_halfedges(kernel.topo.face(bottom_face_id).outer_loop);
+    assert_eq!(merged_hes.len(), 10, "outer loop: 4 original + 2 bridge + 4 inner");
+
+    let outer_v = kernel.topo.halfedge(outer_he).start;
+    let [b0, b1] = kernel.topo.edge(bridge_e).halfedges;
+    let c_kemr = if kernel.topo.halfedge(b0).start == outer_v { b0 } else { b1 };
+    kernel.topo.kemr(c_kemr).unwrap();
+
+    // kemr: inner loop restored, bridge edge removed.
+    assert_eq!(kernel.topo.face(bottom_face_id).inner_loops.len(), 1);
+    assert_eq!(kernel.topo.live_edges().count(), edge_count_before);
+}
+
 // ── Property tests ────────────────────────────────────────────────────────────
 //
 // A fresh cuboid has exactly 24 halfedges (4 per face × 6 faces),
