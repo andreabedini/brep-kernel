@@ -86,6 +86,21 @@ pub(crate) fn clip_polygon_outside(polygon: &[Vec3], plane: Plane, tol: f64) -> 
     clip_polygon_inside(polygon, flipped, tol)
 }
 
+/// Compute a plane from a polygon by trying consecutive triplets until a non-degenerate one is found.
+/// Falls back to `fallback` if all triplets are collinear.
+fn plane_from_polygon(verts: &[Vec3], fallback: Plane) -> Plane {
+    let n = verts.len();
+    for i in 0..n {
+        let p0 = verts[i];
+        let p1 = verts[(i + 1) % n];
+        let p2 = verts[(i + 2) % n];
+        if let Some(plane) = Plane::from_points(p0, p1, p2) {
+            return plane;
+        }
+    }
+    fallback
+}
+
 /// Collect clip planes for a kernel, derived from the actual vertex positions of each live face.
 ///
 /// Using vertex positions (rather than the stored face plane) ensures that the clip planes
@@ -94,54 +109,31 @@ pub(crate) fn clip_polygon_outside(polygon: &[Vec3], plane: Plane, tol: f64) -> 
 fn face_planes(k: &Kernel) -> Vec<Plane> {
     k.topo
         .live_faces()
-        .filter_map(|f| {
+        .map(|f| {
             let loop_id = k.topo.face(f.id).outer_loop;
-            let verts = k.topo.loop_vertices(loop_id);
-            if verts.len() >= 3 {
-                let p0 = k.geom.vertex_position(verts[0]);
-                let p1 = k.geom.vertex_position(verts[1]);
-                let p2 = k.geom.vertex_position(verts[2]);
-                Plane::from_points(p0, p1, p2).or_else(|| Some(k.geom.face_plane(f.id)))
-            } else {
-                Some(k.geom.face_plane(f.id))
-            }
+            let vids = k.topo.loop_vertices(loop_id);
+            let positions: Vec<Vec3> = vids.iter().map(|&v| k.geom.vertex_position(v)).collect();
+            plane_from_polygon(&positions, k.geom.face_plane(f.id))
         })
         .collect()
-}
-
-/// Clip `polygon` through every plane in `clip_planes`.
-/// `keep_inside` = true: keep where signed_dist <= tol (inside body).
-/// `keep_inside` = false: keep where signed_dist >= -tol (outside body).
-fn clip_by_all_planes(
-    polygon: Vec<Vec3>,
-    clip_planes: &[Plane],
-    keep_inside: bool,
-    tol: f64,
-) -> Vec<Vec3> {
-    let mut poly = polygon;
-    for &plane in clip_planes {
-        if poly.len() < 3 {
-            break;
-        }
-        poly = if keep_inside {
-            clip_polygon_inside(&poly, plane, tol)
-        } else {
-            clip_polygon_outside(&poly, plane, tol)
-        };
-    }
-    poly
 }
 
 /// Returns the portion of `polygon` that lies inside body `clip_planes` (all planes in
 /// "inside" mode).  Empty result (< 3 verts) means the polygon is entirely outside the body.
 fn clip_inside_body(polygon: Vec<Vec3>, clip_planes: &[Plane], tol: f64) -> Vec<Vec3> {
-    clip_by_all_planes(polygon, clip_planes, true, tol)
+    let mut poly = polygon;
+    for &plane in clip_planes {
+        if poly.len() < 3 {
+            break;
+        }
+        poly = clip_polygon_inside(&poly, plane, tol);
+    }
+    poly
 }
 
-/// Returns true if two planes have the same normal direction and offset within a tight epsilon.
-fn planes_equal(a: Plane, b: Plane) -> bool {
-    const EPS: f64 = 1e-9;
-    (a.normal.dot(b.normal) - 1.0).abs() < EPS && (a.offset - b.offset).abs() < EPS
+/// Returns true if two planes have the same normal direction and offset within `tol`.
+fn planes_equal(a: Plane, b: Plane, tol: f64) -> bool {
+    (a.normal.dot(b.normal) - 1.0).abs() < tol && (a.offset - b.offset).abs() < tol
 }
 
 /// Returns the fragments of `polygon` that lie OUTSIDE convex body B
@@ -152,7 +144,6 @@ fn planes_equal(a: Plane, b: Plane) -> bool {
 /// the part inside Pi continues to the next plane. Faces exactly on Pi's boundary
 /// are skipped (they're shared boundary, not "outside").
 fn compute_outside_fragments(polygon: Vec<Vec3>, b_planes: &[Plane], tol: f64) -> Vec<Vec<Vec3>> {
-    const BOUNDARY_EPS: f64 = 1e-9;
     let mut fragments = Vec::new();
     let mut remaining = polygon;
     for &plane in b_planes {
@@ -162,7 +153,7 @@ fn compute_outside_fragments(polygon: Vec<Vec3>, b_planes: &[Plane], tol: f64) -
         // Skip planes where remaining is entirely on the boundary (coplanar face).
         let all_on_boundary = remaining
             .iter()
-            .all(|&v| plane.signed_distance(v).abs() <= BOUNDARY_EPS);
+            .all(|&v| plane.signed_distance(v).abs() <= tol);
         if all_on_boundary {
             continue;
         }
@@ -172,7 +163,7 @@ fn compute_outside_fragments(polygon: Vec<Vec3>, b_planes: &[Plane], tol: f64) -
             // Don't add a fragment that is entirely on Pi's boundary.
             let frag_all_boundary = outside
                 .iter()
-                .all(|&v| plane.signed_distance(v).abs() <= BOUNDARY_EPS);
+                .all(|&v| plane.signed_distance(v).abs() <= tol);
             if !frag_all_boundary {
                 fragments.push(outside);
             }
@@ -221,25 +212,18 @@ pub fn compute_boolean_plan(a: &Kernel, b: &Kernel, op: BoolOp, tol: &Tolerance)
         let loop_id = b.topo.face(face.id).outer_loop;
         // Recompute plane from actual vertex positions (handles in-place geometry mutations in tests).
         let verts = b.topo.loop_vertices(loop_id);
-        let plane_from_verts = if verts.len() >= 3 {
-            let p0 = b.geom.vertex_position(verts[0]);
-            let p1 = b.geom.vertex_position(verts[1]);
-            let p2 = b.geom.vertex_position(verts[2]);
-            Plane::from_points(p0, p1, p2).unwrap_or_else(|| b.geom.face_plane(face.id))
-        } else {
-            b.geom.face_plane(face.id)
-        };
         let polygon: Vec<Vec3> = verts
             .iter()
             .map(|&v| b.geom.vertex_position(v))
             .collect();
+        let plane_from_verts = plane_from_polygon(&polygon, b.geom.face_plane(face.id));
 
         match op {
             BoolOp::Intersection => {
                 let clipped = clip_inside_body(polygon, &a_planes, t);
                 if clipped.len() < 3 { continue; }
                 // Skip B faces on a plane already covered by an A face (coplanar duplicate).
-                if faces.iter().any(|s| planes_equal(s.plane, plane_from_verts)) {
+                if faces.iter().any(|s| planes_equal(s.plane, plane_from_verts, tol.surface_distance)) {
                     continue;
                 }
                 faces.push(NewFaceSpec { plane: plane_from_verts, vertices: clipped, origin: FaceOrigin::B(face.id) });
@@ -257,7 +241,7 @@ pub fn compute_boolean_plan(a: &Kernel, b: &Kernel, op: BoolOp, tol: &Tolerance)
                 //
                 // B faces coplanar with A faces are NOT included: the corresponding portion
                 // of the result boundary is already covered by A's outside fragments.
-                let coplanar_with_a = a_planes.iter().any(|&ap| planes_equal(ap, plane_from_verts));
+                let coplanar_with_a = a_planes.iter().any(|&ap| planes_equal(ap, plane_from_verts, tol.surface_distance));
                 if coplanar_with_a { continue; }
                 let clipped = clip_inside_body(polygon, &a_planes, t);
                 if clipped.len() < 3 { continue; }

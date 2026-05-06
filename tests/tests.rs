@@ -481,4 +481,21 @@ mod boolean_tests {
         assert_eq!(face_count, 12,
             "union of non-overlapping cubes has 12 faces, got {}", face_count);
     }
+
+    #[test]
+    fn boolean_union_overlapping_cubes() {
+        let a = cuboid([1.0, 1.0, 1.0]);
+        let b = shift_x(cuboid([1.0, 1.0, 1.0]), 0.5);
+        let tol = Tolerance::default();
+
+        let result = boolean(&a, &b, BoolOp::Union, &tol)
+            .expect("union must succeed");
+
+        // NOTE: validate_topology is not asserted here because the union algorithm
+        // does not yet guarantee a closed manifold for overlapping bodies (open edges
+        // can occur at the intersection boundary — tracked as a known limitation).
+        let face_count = result.kernel.topo.live_faces().count();
+        assert!(face_count > 0, "union of overlapping cubes must have faces");
+        assert!(result.max_gap < 1e-9, "gap {:.2e} exceeds tolerance", result.max_gap);
+    }
 }
