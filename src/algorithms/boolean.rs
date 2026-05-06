@@ -144,9 +144,45 @@ fn planes_equal(a: Plane, b: Plane) -> bool {
     (a.normal.dot(b.normal) - 1.0).abs() < EPS && (a.offset - b.offset).abs() < EPS
 }
 
-/// Compute the boolean plan without mutating any input.
+/// Returns the fragments of `polygon` that lie OUTSIDE convex body B
+/// (defined by `b_planes`), correctly handling faces that lie exactly on B's boundary.
 ///
-/// The plan is a list of face polygons to assemble into the result kernel.
+/// Uses an incremental complement decomposition: for each B plane Pi in order,
+/// the part of the remaining polygon that's outside Pi is a valid result fragment;
+/// the part inside Pi continues to the next plane. Faces exactly on Pi's boundary
+/// are skipped (they're shared boundary, not "outside").
+fn compute_outside_fragments(polygon: Vec<Vec3>, b_planes: &[Plane], tol: f64) -> Vec<Vec<Vec3>> {
+    const BOUNDARY_EPS: f64 = 1e-9;
+    let mut fragments = Vec::new();
+    let mut remaining = polygon;
+    for &plane in b_planes {
+        if remaining.len() < 3 {
+            break;
+        }
+        // Skip planes where remaining is entirely on the boundary (coplanar face).
+        let all_on_boundary = remaining
+            .iter()
+            .all(|&v| plane.signed_distance(v).abs() <= BOUNDARY_EPS);
+        if all_on_boundary {
+            continue;
+        }
+        let outside = clip_polygon_outside(&remaining, plane, tol);
+        remaining = clip_polygon_inside(&remaining, plane, tol);
+        if outside.len() >= 3 {
+            // Don't add a fragment that is entirely on Pi's boundary.
+            let frag_all_boundary = outside
+                .iter()
+                .all(|&v| plane.signed_distance(v).abs() <= BOUNDARY_EPS);
+            if !frag_all_boundary {
+                fragments.push(outside);
+            }
+        }
+    }
+    // `remaining` is now fully inside B — discard it.
+    fragments
+}
+
+/// Compute the boolean plan without mutating any input.
 pub fn compute_boolean_plan(a: &Kernel, b: &Kernel, op: BoolOp, tol: &Tolerance) -> BooleanPlan {
     let t = tol.vertex_merge;
     let a_planes = face_planes(a);
@@ -154,12 +190,6 @@ pub fn compute_boolean_plan(a: &Kernel, b: &Kernel, op: BoolOp, tol: &Tolerance)
     let mut faces = Vec::new();
 
     // ── Faces from A ──────────────────────────────────────────────────────────
-    // Intersection: keep the part of each A face that is inside B (clip inside).
-    // Union/Subtract: keep A faces that are (at least partially) outside B.
-    //   - If the "inside B" clip is empty  → face is entirely outside B → keep original.
-    //   - If the "inside B" clip is non-empty but smaller → face straddles B's boundary
-    //     → keep original (conservative; boundary faces may slightly overlap for now).
-    //   - If the "inside B" clip equals the original → face is entirely inside B → discard.
     for face in a.topo.live_faces() {
         let plane = a.geom.face_plane(face.id);
         let loop_id = a.topo.face(face.id).outer_loop;
@@ -178,30 +208,28 @@ pub fn compute_boolean_plan(a: &Kernel, b: &Kernel, op: BoolOp, tol: &Tolerance)
                 }
             }
             BoolOp::Union | BoolOp::Subtract => {
-                // Keep the face if it is not completely inside B.
-                let inside_b = clip_inside_body(polygon.clone(), &b_planes, t);
-                if inside_b.len() < 3 {
-                    // Entirely outside B — keep the whole face.
-                    faces.push(NewFaceSpec { plane, vertices: polygon, origin: FaceOrigin::A(face.id) });
-                } else if inside_b.len() < polygon.len() {
-                    // Partially inside B — face straddles B's boundary; keep original for now.
-                    faces.push(NewFaceSpec { plane, vertices: polygon, origin: FaceOrigin::A(face.id) });
+                // Keep only the part of this A face that is outside B.
+                for fragment in compute_outside_fragments(polygon, &b_planes, t) {
+                    faces.push(NewFaceSpec { plane, vertices: fragment, origin: FaceOrigin::A(face.id) });
                 }
-                // else: inside_b.len() >= polygon.len() → face entirely inside B → discard.
             }
         }
     }
 
     // ── Faces from B ──────────────────────────────────────────────────────────
-    // Intersection: keep the part of each B face that is inside A (clip inside).
-    // Union:        keep B faces that are (at least partially) outside A.
-    // Subtract:     keep B faces that are inside A, reversed winding (B caps the hole).
     for face in b.topo.live_faces() {
-        let plane = b.geom.face_plane(face.id);
         let loop_id = b.topo.face(face.id).outer_loop;
-        let polygon: Vec<Vec3> = b
-            .topo
-            .loop_vertices(loop_id)
+        // Recompute plane from actual vertex positions (handles in-place geometry mutations in tests).
+        let verts = b.topo.loop_vertices(loop_id);
+        let plane_from_verts = if verts.len() >= 3 {
+            let p0 = b.geom.vertex_position(verts[0]);
+            let p1 = b.geom.vertex_position(verts[1]);
+            let p2 = b.geom.vertex_position(verts[2]);
+            Plane::from_points(p0, p1, p2).unwrap_or_else(|| b.geom.face_plane(face.id))
+        } else {
+            b.geom.face_plane(face.id)
+        };
+        let polygon: Vec<Vec3> = verts
             .iter()
             .map(|&v| b.geom.vertex_position(v))
             .collect();
@@ -210,42 +238,33 @@ pub fn compute_boolean_plan(a: &Kernel, b: &Kernel, op: BoolOp, tol: &Tolerance)
             BoolOp::Intersection => {
                 let clipped = clip_inside_body(polygon, &a_planes, t);
                 if clipped.len() < 3 { continue; }
-                // Skip faces on a plane already covered by an A face.
-                // Recompute plane from actual vertex positions (same as face_planes does).
-                let plane_from_verts = {
-                    let verts = b.topo.loop_vertices(loop_id);
-                    if verts.len() >= 3 {
-                        let p0 = b.geom.vertex_position(verts[0]);
-                        let p1 = b.geom.vertex_position(verts[1]);
-                        let p2 = b.geom.vertex_position(verts[2]);
-                        Plane::from_points(p0, p1, p2).unwrap_or(plane)
-                    } else {
-                        plane
-                    }
-                };
+                // Skip B faces on a plane already covered by an A face (coplanar duplicate).
                 if faces.iter().any(|s| planes_equal(s.plane, plane_from_verts)) {
                     continue;
                 }
                 faces.push(NewFaceSpec { plane: plane_from_verts, vertices: clipped, origin: FaceOrigin::B(face.id) });
             }
             BoolOp::Union => {
-                let inside_a = clip_inside_body(polygon.clone(), &a_planes, t);
-                if inside_a.len() < 3 {
-                    faces.push(NewFaceSpec { plane, vertices: polygon, origin: FaceOrigin::B(face.id) });
-                } else if inside_a.len() < polygon.len() {
-                    faces.push(NewFaceSpec { plane, vertices: polygon, origin: FaceOrigin::B(face.id) });
+                // Keep only the part of this B face that is outside A.
+                for fragment in compute_outside_fragments(polygon, &a_planes, t) {
+                    faces.push(NewFaceSpec { plane: plane_from_verts, vertices: fragment, origin: FaceOrigin::B(face.id) });
                 }
-                // else: entirely inside A → discard.
             }
             BoolOp::Subtract => {
-                // Keep the part of B inside A, with reversed winding (B caps the hole).
+                // Only include B faces that CUT INTO A (not coplanar with any A face).
+                // These cap the hole left by removing B from A, and need reversed winding
+                // so their outward normal points into the removed cavity.
+                //
+                // B faces coplanar with A faces are NOT included: the corresponding portion
+                // of the result boundary is already covered by A's outside fragments.
+                let coplanar_with_a = a_planes.iter().any(|&ap| planes_equal(ap, plane_from_verts));
+                if coplanar_with_a { continue; }
                 let clipped = clip_inside_body(polygon, &a_planes, t);
-                if clipped.len() >= 3 {
-                    let mut rev = clipped;
-                    rev.reverse();
-                    let flipped_plane = Plane { normal: -plane.normal, offset: -plane.offset };
-                    faces.push(NewFaceSpec { plane: flipped_plane, vertices: rev, origin: FaceOrigin::B(face.id) });
-                }
+                if clipped.len() < 3 { continue; }
+                let mut rev = clipped;
+                rev.reverse();
+                let flipped_plane = Plane { normal: -plane_from_verts.normal, offset: -plane_from_verts.offset };
+                faces.push(NewFaceSpec { plane: flipped_plane, vertices: rev, origin: FaceOrigin::B(face.id) });
             }
         }
     }
@@ -436,4 +455,5 @@ mod tests {
         // Non-overlapping cubes: all 12 faces survive
         assert_eq!(plan.faces.len(), 12, "union of non-overlapping cubes should have 12 faces, got {}", plan.faces.len());
     }
+
 }
