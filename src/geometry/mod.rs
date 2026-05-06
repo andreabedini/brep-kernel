@@ -1,11 +1,13 @@
 pub mod curve;
 pub mod curve2d;
+pub mod orientation;
 pub mod shapes;
 pub mod store;
 pub mod surface;
 
 pub use curve::{Curve, EvaluateCurve};
 pub use curve2d::{Curve2d, EvaluateCurve2d};
+pub use orientation::{Orientation, face_normal, halfedge_direction, loop_winding};
 pub use store::GeometryStore;
 pub use surface::{EvaluateSurface, Surface};
 
