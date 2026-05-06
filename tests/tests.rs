@@ -74,7 +74,7 @@ fn mev_kev_roundtrip() {
     let after = kernel.topo.loop_ref(face.outer_loop).first_halfedge;
     let loop_before = kernel.topo.loop_halfedges(face.outer_loop).len();
 
-    let (spike_v, spike_e) = kernel.topo.mev(after);
+    let (spike_v, spike_e) = kernel.topo.mev(after).unwrap();
 
     assert_eq!(kernel.topo.live_vertices().count(), 9);
     assert_eq!(kernel.topo.live_edges().count(), 13);
@@ -93,7 +93,7 @@ fn mev_kev_roundtrip() {
         .find(|&c| kernel.topo.halfedge(c).end == spike_v)
         .unwrap();
 
-    kernel.topo.kev(c_fwd);
+    kernel.topo.kev(c_fwd).unwrap();
 
     assert_eq!(kernel.topo.live_vertices().count(), 8);
     assert_eq!(kernel.topo.live_edges().count(), 12);
@@ -114,7 +114,7 @@ fn mef_kef_roundtrip() {
     let halfedges = kernel.topo.loop_halfedges(face.outer_loop);
     assert_eq!(halfedges.len(), 4);
 
-    let (split_edge, new_face) = kernel.topo.mef(halfedges[0], halfedges[2]);
+    let (split_edge, new_face) = kernel.topo.mef(halfedges[0], halfedges[2]).unwrap();
 
     assert_eq!(kernel.topo.live_edges().count(), 13);
     assert_eq!(kernel.topo.live_faces().count(), 7);
@@ -134,7 +134,7 @@ fn mef_kef_roundtrip() {
         3
     );
 
-    kernel.topo.kef(split_edge);
+    kernel.topo.kef(split_edge).unwrap();
 
     assert_eq!(kernel.topo.live_edges().count(), 12);
     assert_eq!(kernel.topo.live_faces().count(), 6);
@@ -170,7 +170,7 @@ fn kemr_mekr_roundtrip() {
     let outer_rep = topo.loop_ref(topo.faces()[0].outer_loop).first_halfedge;
     let inner_rep = topo.loop_ref(inner_loop).first_halfedge;
     let v_outer = topo.halfedge(outer_rep).start;
-    let bridge_e = topo.mekr(outer_rep, inner_rep);
+    let bridge_e = topo.mekr(outer_rep, inner_rep).unwrap();
 
     assert!(
         topo.faces()[0].inner_loops.is_empty(),
@@ -184,7 +184,7 @@ fn kemr_mekr_roundtrip() {
     } else {
         b1
     };
-    let restored_loop = topo.kemr(c_kemr);
+    let restored_loop = topo.kemr(c_kemr).unwrap();
 
     assert_eq!(
         topo.faces()[0].inner_loops.len(),
@@ -214,7 +214,7 @@ mod prop {
         #[test]
         fn mev_preserves_topology(he_idx in 0usize..24) {
             let mut k = cuboid([1.0, 1.0, 1.0]);
-            k.topo.mev(HalfEdgeId(he_idx));
+            k.topo.mev(HalfEdgeId(he_idx)).unwrap();
             prop_assert!(validate_topology(&k.topo).is_ok());
         }
 
@@ -222,11 +222,11 @@ mod prop {
         #[test]
         fn mev_kev_roundtrip(he_idx in 0usize..24) {
             let mut k = cuboid([1.0, 1.0, 1.0]);
-            let (_, edge) = k.topo.mev(HalfEdgeId(he_idx));
+            let (_, edge) = k.topo.mev(HalfEdgeId(he_idx)).unwrap();
             // halfedges[0] of the new edge is always c_fwd, which satisfies
             // the kev precondition (c_fwd.next == c_fwd.twin).
             let c_fwd = k.topo.edge(edge).halfedges[0];
-            k.topo.kev(c_fwd);
+            k.topo.kev(c_fwd).unwrap();
             prop_assert!(validate_topology(&k.topo).is_ok());
         }
 
@@ -239,7 +239,7 @@ mod prop {
             let face = k.topo.faces()[face_idx].clone();
             let he = k.topo.loop_halfedges(face.outer_loop);
             let pos2 = (pos1 + 2) % 4;
-            k.topo.mef(he[pos1], he[pos2]);
+            k.topo.mef(he[pos1], he[pos2]).unwrap();
             prop_assert!(validate_topology(&k.topo).is_ok());
         }
 
@@ -250,9 +250,9 @@ mod prop {
             let face = k.topo.faces()[face_idx].clone();
             let he = k.topo.loop_halfedges(face.outer_loop);
             let pos2 = (pos1 + 2) % 4;
-            let (edge, _) = k.topo.mef(he[pos1], he[pos2]);
+            let (edge, _) = k.topo.mef(he[pos1], he[pos2]).unwrap();
             prop_assert!(validate_topology(&k.topo).is_ok());
-            k.topo.kef(edge);
+            k.topo.kef(edge).unwrap();
             prop_assert!(validate_topology(&k.topo).is_ok());
         }
 
@@ -266,7 +266,7 @@ mod prop {
             let mut k = cuboid([1.0, 1.0, 1.0]);
             for idx in ops {
                 let n = k.topo.halfedges().len();
-                k.topo.mev(HalfEdgeId(idx % n));
+                k.topo.mev(HalfEdgeId(idx % n)).unwrap();
                 prop_assert!(validate_topology(&k.topo).is_ok());
             }
         }
