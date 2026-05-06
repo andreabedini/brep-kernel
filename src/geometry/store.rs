@@ -1,5 +1,6 @@
-use super::{Curve, Curve2dId, Interval, Plane, Surface, Vec3};
-use crate::topology::{EdgeId, FaceId, HalfEdgeId, VertexId};
+use std::collections::HashMap;
+use super::{Curve, Curve2d, Curve2dId, Interval, Plane, Surface, Vec3};
+use crate::topology::{EdgeId, FaceId, HalfEdgeId, LoopId, VertexId};
 
 /// Per-half-edge geometric parameters on the edge curve and the adjacent face surface.
 #[derive(Clone, Debug)]
@@ -17,6 +18,19 @@ pub struct HalfEdgeGeom {
     pub endpoint_residual: f64,
     /// Optional 2D p-curve in the face's UV space.
     pub pcurve: Option<Curve2dId>,
+}
+
+/// Links a 2D p-curve in the face's UV space with a 3D edge curve over a parameter interval.
+///
+/// `tolerance` is the max |curve_3d.point_at(t) - surface.point_at(curve_2d.point_at(t))|
+/// measured at construction time — it quantifies how well the two representations agree.
+#[derive(Clone, Debug)]
+pub struct TrimCurve {
+    pub curve_2d: Curve2d,
+    pub curve_3d: Curve,
+    pub interval: Interval,
+    /// Max 3D distance between curve_3d and the surface evaluated at curve_2d.
+    pub tolerance: f64,
 }
 
 /// Geometry attached to topology entities via parallel Vecs indexed by entity ID.
@@ -44,6 +58,9 @@ pub struct GeometryStore {
 
     /// Geometric parameters per half-edge, indexed by `HalfEdgeId.0`.
     halfedge_geom: Vec<Option<HalfEdgeGeom>>,
+
+    /// Trim curves per loop: one Vec<TrimCurve> per loop, one TrimCurve per half-edge in order.
+    trim_loops: HashMap<LoopId, Vec<TrimCurve>>,
 }
 
 impl GeometryStore {
@@ -56,6 +73,7 @@ impl GeometryStore {
             curves: Vec::new(),
             edge_gaps: Vec::new(),
             halfedge_geom: Vec::new(),
+            trim_loops: HashMap::new(),
         }
     }
 
@@ -135,6 +153,16 @@ impl GeometryStore {
     pub fn halfedge_geom(&self, id: HalfEdgeId) -> Option<&HalfEdgeGeom> {
         self.halfedge_geom.get(id.0)?.as_ref()
     }
+
+    // ── Trim loops ────────────────────────────────────────────────────────────────
+
+    pub fn set_trim_loop(&mut self, id: LoopId, trims: Vec<TrimCurve>) {
+        self.trim_loops.insert(id, trims);
+    }
+
+    pub fn trim_loop(&self, id: LoopId) -> Option<&[TrimCurve]> {
+        self.trim_loops.get(&id).map(Vec::as_slice)
+    }
 }
 
 impl Default for GeometryStore {
@@ -166,5 +194,33 @@ mod tests {
         assert_eq!(retrieved.t_end, 1.0);
         assert_eq!(retrieved.endpoint_residual, 0.0);
         assert!(retrieved.pcurve.is_none());
+    }
+
+    #[test]
+    fn trim_loop_roundtrip() {
+        use crate::topology::LoopId;
+        use crate::geometry::{
+            Interval,
+            curve::{Curve, Line},
+            curve2d::{Curve2d, Line2d},
+        };
+
+        let mut store = GeometryStore::new();
+        let loop_id = LoopId(0);
+
+        let tc = TrimCurve {
+            curve_2d: Curve2d::Line(Line2d {
+                origin: crate::geometry::Vec2::ZERO,
+                direction: crate::geometry::Vec2::X,
+            }),
+            curve_3d: Curve::Line(Line { origin: Vec3::ZERO, direction: Vec3::X }),
+            interval: Interval::new(0.0, 1.0),
+            tolerance: 1e-10,
+        };
+
+        store.set_trim_loop(loop_id, vec![tc]);
+        let trims = store.trim_loop(loop_id).expect("must be present");
+        assert_eq!(trims.len(), 1);
+        assert!((trims[0].tolerance - 1e-10).abs() < 1e-20);
     }
 }
