@@ -302,6 +302,17 @@ impl Topology {
             .take(cycle.len())
         {
             let halfedge = self.upsert_directed_edge(start, end, face_id, loop_id);
+            // The twin of each inner-loop halfedge is the reverse direction of the
+            // same boundary edge.  It belongs to the same face (not to an adjacent
+            // face in a manifold sense), so assign it to face_id so that
+            // validate_topology does not report it as an OpenEdge.  We use the
+            // same loop_id as a placeholder; the twin is not linked into any loop
+            // chain and will never be visited by loop traversal.
+            let twin = self.halfedges[halfedge.0].twin;
+            if self.halfedges[twin.0].face.0 == usize::MAX {
+                self.halfedges[twin.0].face = face_id;
+                self.halfedges[twin.0].loop_id = loop_id;
+            }
             loop_halfedges.push(halfedge);
         }
 

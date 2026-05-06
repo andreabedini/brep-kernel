@@ -270,5 +270,62 @@ mod prop {
                 prop_assert!(validate_topology(&k.topo).is_ok());
             }
         }
+
+        #[test]
+        fn mekr_preserves_topology(outer_idx in 0usize..4, inner_idx in 0usize..4) {
+            let mut topo = kernel::topology::Topology::new();
+            let shell = topo.add_shell();
+            let outer_verts: Vec<_> = (0..4).map(|_| topo.add_vertex()).collect();
+            let face_id = topo.add_face(shell, &outer_verts);
+            let inner_verts: Vec<_> = (0..4).map(|_| topo.add_vertex()).collect();
+            let inner_loop = topo.add_inner_loop(face_id, &inner_verts);
+
+            let outer_hes = topo.loop_halfedges(topo.face(face_id).outer_loop);
+            let inner_hes = topo.loop_halfedges(inner_loop);
+
+            let edge_count_before = topo.live_edges().count();
+            topo.mekr(outer_hes[outer_idx], inner_hes[inner_idx]).unwrap();
+
+            // After mekr, the inner loop should be gone (merged into outer loop)
+            prop_assert!(topo.face(face_id).inner_loops.is_empty());
+
+            // One new bridge edge should be created
+            prop_assert_eq!(topo.live_edges().count(), edge_count_before + 1);
+
+            // The merged outer loop should have 10 halfedges (4 original + 2 bridge + 4 inner converted)
+            let merged_loop = topo.face(face_id).outer_loop;
+            let merged_hes = topo.loop_halfedges(merged_loop);
+            prop_assert_eq!(merged_hes.len(), 10);
+        }
+
+        #[test]
+        fn mekr_kemr_roundtrip(outer_idx in 0usize..4, inner_idx in 0usize..4) {
+            let mut topo = kernel::topology::Topology::new();
+            let shell = topo.add_shell();
+            let outer_verts: Vec<_> = (0..4).map(|_| topo.add_vertex()).collect();
+            let face_id = topo.add_face(shell, &outer_verts);
+            let inner_verts: Vec<_> = (0..4).map(|_| topo.add_vertex()).collect();
+            let inner_loop = topo.add_inner_loop(face_id, &inner_verts);
+
+            let outer_hes = topo.loop_halfedges(topo.face(face_id).outer_loop);
+            let inner_hes = topo.loop_halfedges(inner_loop);
+
+            let edge_count_before = topo.live_edges().count();
+            let bridge_e = topo.mekr(outer_hes[outer_idx], inner_hes[inner_idx]).unwrap();
+            prop_assert!(topo.face(face_id).inner_loops.is_empty(), "mekr should remove inner loop");
+            prop_assert_eq!(topo.live_edges().count(), edge_count_before + 1, "mekr should add one edge");
+
+            let outer_v = topo.halfedge(outer_hes[outer_idx]).start;
+            let [b0, b1] = topo.edge(bridge_e).halfedges;
+            let c_kemr = if topo.halfedge(b0).start == outer_v { b0 } else { b1 };
+
+            let restored_loop = topo.kemr(c_kemr).unwrap();
+            prop_assert_eq!(topo.face(face_id).inner_loops.len(), 1, "kemr should restore inner loop");
+            prop_assert!(
+                topo.face(face_id).inner_loops.contains(&restored_loop),
+                "kemr should restore the correct inner loop"
+            );
+            prop_assert_eq!(topo.live_edges().count(), edge_count_before, "kemr should restore edge count");
+        }
     }
 }
