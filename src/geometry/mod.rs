@@ -1,9 +1,11 @@
 pub mod curve;
+pub mod curve2d;
 pub mod shapes;
 pub mod store;
 pub mod surface;
 
 pub use curve::{Curve, EvaluateCurve};
+pub use curve2d::{Curve2d, EvaluateCurve2d};
 pub use store::GeometryStore;
 pub use surface::{EvaluateSurface, Surface};
 
@@ -11,6 +13,9 @@ pub type Vec3 = glam::f64::DVec3;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CurveId(pub usize);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct Curve2dId(pub usize);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct SurfaceId(pub usize);
