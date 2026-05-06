@@ -292,6 +292,9 @@ pub fn apply_boolean_plan(plan: &BooleanPlan, tol: &Tolerance) -> BooleanResult 
     }
 
     // Attach Line curves and gaps to every edge.
+    // Gap = |curve.point_at(interval.start) - vertex_position|.  For Line::through(p0, p1)
+    // the origin IS p0, so gap is always 0.0 here; the measurement is kept for consistency
+    // with Stage 6 where marching-based intersection curves will have non-zero residuals.
     let mut max_gap = 0.0_f64;
     for edge in kernel.topo.edges() {
         let p0 = kernel.geom.vertex_position(edge.vertices[0]);
