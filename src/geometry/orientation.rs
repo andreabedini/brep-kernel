@@ -9,7 +9,11 @@ pub enum Orientation {
     Degenerate,
 }
 
-/// Outward unit normal of `face` from the attached surface geometry.
+/// Outward unit normal of `face` from the attached surface geometry, evaluated at UV (0, 0).
+///
+/// For planar surfaces the normal is constant and this is exact. For curved surfaces
+/// this returns the normal at the surface's parameter origin, which may not represent
+/// the face's average normal.
 pub fn face_normal(kernel: &Kernel, face: FaceId) -> Vec3 {
     kernel.geom.face_surface(face).normal_at(0.0, 0.0)
 }

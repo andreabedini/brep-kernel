@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use super::{Curve, Curve2d, Curve2dId, Interval, Plane, Surface, Vec3};
+use super::{Curve, Curve2d, Interval, Plane, Surface, Vec3};
 use crate::topology::{EdgeId, FaceId, HalfEdgeId, LoopId, VertexId};
 
 /// Per-half-edge geometric parameters on the edge curve and the adjacent face surface.
@@ -17,7 +17,7 @@ pub struct HalfEdgeGeom {
     /// curve endpoint matches the stored vertex position.
     pub endpoint_residual: f64,
     /// Optional 2D p-curve in the face's UV space.
-    pub pcurve: Option<Curve2dId>,
+    pub pcurve: Option<Curve2d>,
 }
 
 /// Links a 2D p-curve in the face's UV space with a 3D edge curve over a parameter interval.
