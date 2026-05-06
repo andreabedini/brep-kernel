@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 use crate::{
     Kernel,
+    KernelError,
     geometry::{Plane, Vec3},
     tolerance::Tolerance,
     topology::FaceId,
@@ -137,6 +138,12 @@ fn clip_inside_body(polygon: Vec<Vec3>, clip_planes: &[Plane], tol: f64) -> Vec<
     clip_by_all_planes(polygon, clip_planes, true, tol)
 }
 
+/// Returns true if two planes have the same normal direction and offset within a tight epsilon.
+fn planes_equal(a: Plane, b: Plane) -> bool {
+    const EPS: f64 = 1e-9;
+    (a.normal.dot(b.normal) - 1.0).abs() < EPS && (a.offset - b.offset).abs() < EPS
+}
+
 /// Compute the boolean plan without mutating any input.
 ///
 /// The plan is a list of face polygons to assemble into the result kernel.
@@ -202,9 +209,24 @@ pub fn compute_boolean_plan(a: &Kernel, b: &Kernel, op: BoolOp, tol: &Tolerance)
         match op {
             BoolOp::Intersection => {
                 let clipped = clip_inside_body(polygon, &a_planes, t);
-                if clipped.len() >= 3 {
-                    faces.push(NewFaceSpec { plane, vertices: clipped, origin: FaceOrigin::B(face.id) });
+                if clipped.len() < 3 { continue; }
+                // Skip faces on a plane already covered by an A face.
+                // Recompute plane from actual vertex positions (same as face_planes does).
+                let plane_from_verts = {
+                    let verts = b.topo.loop_vertices(loop_id);
+                    if verts.len() >= 3 {
+                        let p0 = b.geom.vertex_position(verts[0]);
+                        let p1 = b.geom.vertex_position(verts[1]);
+                        let p2 = b.geom.vertex_position(verts[2]);
+                        Plane::from_points(p0, p1, p2).unwrap_or(plane)
+                    } else {
+                        plane
+                    }
+                };
+                if faces.iter().any(|s| planes_equal(s.plane, plane_from_verts)) {
+                    continue;
                 }
+                faces.push(NewFaceSpec { plane: plane_from_verts, vertices: clipped, origin: FaceOrigin::B(face.id) });
             }
             BoolOp::Union => {
                 let inside_a = clip_inside_body(polygon.clone(), &a_planes, t);
@@ -229,6 +251,93 @@ pub fn compute_boolean_plan(a: &Kernel, b: &Kernel, op: BoolOp, tol: &Tolerance)
     }
 
     BooleanPlan { faces }
+}
+
+/// Build a new `Kernel` from a `BooleanPlan`, merging vertices within tolerance.
+pub fn apply_boolean_plan(plan: &BooleanPlan, tol: &Tolerance) -> BooleanResult {
+    use crate::geometry::{
+        Interval,
+        curve::{Curve, EvaluateCurve, Line},
+    };
+    use crate::topology::VertexId;
+
+    let mut kernel = Kernel::new();
+    let shell = kernel.topo.add_shell();
+    let mut face_origins: HashMap<FaceId, FaceOrigin> = HashMap::new();
+    let mut known_verts: Vec<(Vec3, VertexId)> = Vec::new();
+    let t2 = tol.vertex_merge * tol.vertex_merge;
+
+    for spec in &plan.faces {
+        let vids: Vec<VertexId> = spec.vertices.iter().map(|&pos| {
+            if let Some(&(_, vid)) = known_verts.iter().find(|(p, _)| (*p - pos).length_squared() <= t2) {
+                vid
+            } else {
+                let vid = kernel.topo.add_vertex();
+                kernel.geom.push_vertex_position(pos);
+                known_verts.push((pos, vid));
+                vid
+            }
+        }).collect();
+
+        // Skip degenerate faces (fewer than 3 distinct vertices after deduplication).
+        let distinct: std::collections::HashSet<_> = vids.iter().copied().collect();
+        if distinct.len() < 3 { continue; }
+
+        let face_id = kernel.topo.add_face(shell, &vids);
+        kernel.geom.push_face_plane(spec.plane);
+        face_origins.insert(face_id, spec.origin);
+    }
+
+    // Attach Line curves and gaps to every edge.
+    let mut max_gap = 0.0_f64;
+    for edge in kernel.topo.edges() {
+        let p0 = kernel.geom.vertex_position(edge.vertices[0]);
+        let p1 = kernel.geom.vertex_position(edge.vertices[1]);
+        if let Some(line) = Line::through(p0, p1) {
+            let len = (p1 - p0).length();
+            let interval = Interval::new(0.0, len);
+            let gap = (line.point_at(interval.start) - p0).length();
+            max_gap = max_gap.max(gap);
+            kernel.geom.push_edge_curve(Curve::Line(line), interval);
+            kernel.geom.push_edge_gap(gap);
+        } else {
+            // Degenerate zero-length edge.
+            kernel.geom.push_edge_curve(
+                Curve::Line(Line { origin: p0, direction: Vec3::X }),
+                Interval::new(0.0, 0.0),
+            );
+            kernel.geom.push_edge_gap(0.0);
+        }
+    }
+
+    // Compute max face deviation.
+    let mut max_face_deviation = 0.0_f64;
+    for face in kernel.topo.live_faces() {
+        let plane = kernel.geom.face_plane(face.id);
+        let loop_id = kernel.topo.face(face.id).outer_loop;
+        for &vid in &kernel.topo.loop_vertices(loop_id) {
+            let dev = plane.signed_distance(kernel.geom.vertex_position(vid)).abs();
+            max_face_deviation = max_face_deviation.max(dev);
+        }
+    }
+
+    BooleanResult { kernel, face_origins, max_gap, max_face_deviation }
+}
+
+/// High-level entry point: compute + apply boolean operation.
+pub fn boolean(
+    a: &Kernel,
+    b: &Kernel,
+    op: BoolOp,
+    tol: &Tolerance,
+) -> Result<BooleanResult, KernelError> {
+    let plan = compute_boolean_plan(a, b, op, tol);
+    if plan.faces.is_empty() {
+        return Err(KernelError::InvalidInput(
+            "boolean produced an empty result — bodies may not overlap (for intersection/subtract) or a body is degenerate".to_string(),
+        ));
+    }
+    Ok(apply_boolean_plan(&plan, tol))
 }
 
 #[cfg(test)]

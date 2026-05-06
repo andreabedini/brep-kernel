@@ -405,3 +405,80 @@ mod prop {
         }
     }
 }
+
+// ── Stage 5: Boolean operations ───────────────────────────────────────────────
+
+mod boolean_tests {
+    use kernel::{
+        algorithms::boolean::{BoolOp, boolean},
+        geometry::shapes::cuboid,
+        geometry::Vec3,
+        tolerance::Tolerance,
+        validate::validate_topology,
+    };
+
+    fn shift_x(k: kernel::Kernel, dx: f64) -> kernel::Kernel {
+        let mut k = k;
+        for pos in k.geom.vertex_positions.iter_mut() {
+            *pos += Vec3::new(dx, 0.0, 0.0);
+        }
+        k
+    }
+
+    // Two unit cubes overlapping by 0.5 in X.
+    // A: [-0.5, 0.5]³   B: [0, 1] × [-0.5, 0.5]²
+    #[test]
+    fn boolean_intersection_overlapping_cubes() {
+        let a = cuboid([1.0, 1.0, 1.0]);
+        let b = shift_x(cuboid([1.0, 1.0, 1.0]), 0.5);
+        let tol = Tolerance::default();
+
+        let result = boolean(&a, &b, BoolOp::Intersection, &tol)
+            .expect("boolean must succeed");
+
+        validate_topology(&result.kernel.topo)
+            .expect("result topology must be valid");
+
+        let face_count = result.kernel.topo.live_faces().count();
+        assert!(face_count > 0, "intersection of overlapping cubes must have faces");
+
+        assert!(result.max_gap.is_finite(), "max_gap must be finite");
+        assert!(result.max_gap < 1e-9, "gap {:.2e} exceeds tolerance", result.max_gap);
+
+        for face in result.kernel.topo.live_faces() {
+            assert!(result.face_origins.contains_key(&face.id),
+                "face {:?} missing from face_origins", face.id);
+        }
+    }
+
+    #[test]
+    fn boolean_subtract_overlapping_cubes() {
+        let a = cuboid([1.0, 1.0, 1.0]);
+        let b = shift_x(cuboid([1.0, 1.0, 1.0]), 0.5);
+        let tol = Tolerance::default();
+
+        let result = boolean(&a, &b, BoolOp::Subtract, &tol)
+            .expect("boolean must succeed");
+
+        validate_topology(&result.kernel.topo)
+            .expect("result topology must be valid");
+
+        let face_count = result.kernel.topo.live_faces().count();
+        assert!(face_count > 0, "A minus overlapping B must have faces");
+        assert!(result.max_gap < 1e-9, "gap {:.2e} exceeds tolerance", result.max_gap);
+    }
+
+    #[test]
+    fn boolean_union_non_overlapping_cubes() {
+        let a = cuboid([1.0, 1.0, 1.0]);
+        let b = shift_x(cuboid([1.0, 1.0, 1.0]), 10.0);
+        let tol = Tolerance::default();
+
+        let result = boolean(&a, &b, BoolOp::Union, &tol)
+            .expect("boolean must succeed");
+
+        let face_count = result.kernel.topo.live_faces().count();
+        assert_eq!(face_count, 12,
+            "union of non-overlapping cubes has 12 faces, got {}", face_count);
+    }
+}
