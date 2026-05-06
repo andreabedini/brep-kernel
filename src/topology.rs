@@ -1,3 +1,4 @@
+use crate::KernelError;
 use std::collections::{HashMap, HashSet};
 
 macro_rules! id_type {
@@ -330,7 +331,7 @@ impl Topology {
     /// Caller must attach a position to the new vertex in `GeometryStore`.
     ///
     /// ΔV = +1, ΔE = +1, ΔF = 0
-    pub fn mev(&mut self, after: HalfEdgeId) -> (VertexId, EdgeId) {
+    pub fn mev(&mut self, after: HalfEdgeId) -> Result<(VertexId, EdgeId), KernelError> {
         let face_id = self.halfedges[after.0].face;
         let loop_id = self.halfedges[after.0].loop_id;
         let start_v = self.halfedges[after.0].end;
@@ -379,7 +380,7 @@ impl Topology {
         self.edge_lookup.insert((new_v, start_v), edge_id);
         self.vertices[new_v.0].incident_halfedge = Some(c_fwd);
 
-        (new_v, edge_id)
+        Ok((new_v, edge_id))
     }
 
     /// **mef** — Make Edge-Face.
@@ -389,22 +390,24 @@ impl Topology {
     /// Caller must attach a plane to the new face in `GeometryStore`.
     ///
     /// ΔV = 0, ΔE = +1, ΔF = +1
-    pub fn mef(&mut self, from_halfedge: HalfEdgeId, to_halfedge: HalfEdgeId) -> (EdgeId, FaceId) {
-        debug_assert_ne!(
-            from_halfedge, to_halfedge,
-            "mef: from and to must be distinct"
-        );
-
+    pub fn mef(&mut self, from_halfedge: HalfEdgeId, to_halfedge: HalfEdgeId) -> Result<(EdgeId, FaceId), KernelError> {
+        if from_halfedge == to_halfedge {
+            return Err(KernelError::InvalidInput(
+                "mef: from_halfedge and to_halfedge must be distinct".to_string(),
+            ));
+        }
         let orig_face_id = self.halfedges[from_halfedge.0].face;
         let orig_loop_id = self.halfedges[from_halfedge.0].loop_id;
-        debug_assert_eq!(
-            self.halfedges[to_halfedge.0].face, orig_face_id,
-            "mef: both halfedges must be on the same face"
-        );
-        debug_assert!(
-            self.faces[orig_face_id.0].inner_loops.is_empty(),
-            "mef: splitting a face with inner loops is not yet supported"
-        );
+        if self.halfedges[to_halfedge.0].face != orig_face_id {
+            return Err(KernelError::InvalidInput(
+                "mef: both halfedges must be on the same face".to_string(),
+            ));
+        }
+        if !self.faces[orig_face_id.0].inner_loops.is_empty() {
+            return Err(KernelError::InvalidInput(
+                "mef: splitting a face with inner loops is not yet supported".to_string(),
+            ));
+        }
 
         let shell = self.faces[orig_face_id.0].shell;
         let v_from = self.halfedges[from_halfedge.0].start;
@@ -476,7 +479,7 @@ impl Topology {
         self.edge_lookup.insert((v_from, v_to), edge_id);
         self.edge_lookup.insert((v_to, v_from), edge_id);
 
-        (edge_id, new_face_id)
+        Ok((edge_id, new_face_id))
     }
 
     /// **kev** — Kill Edge-Vertex.
@@ -485,12 +488,13 @@ impl Topology {
     /// Precondition: `halfedge.next == halfedge.twin`.
     ///
     /// ΔV = -1, ΔE = -1, ΔF = 0
-    pub fn kev(&mut self, halfedge: HalfEdgeId) {
+    pub fn kev(&mut self, halfedge: HalfEdgeId) -> Result<(), KernelError> {
         let twin = self.halfedges[halfedge.0].twin;
-        debug_assert_eq!(
-            self.halfedges[halfedge.0].next, twin,
-            "kev: halfedge.next must equal its twin (spike precondition)"
-        );
+        if self.halfedges[halfedge.0].next != twin {
+            return Err(KernelError::InvalidInput(
+                "kev: halfedge.next must equal its twin (spike precondition)".to_string(),
+            ));
+        }
 
         let edge_id = self.halfedges[halfedge.0].edge;
         let dead_v = self.halfedges[halfedge.0].end;
@@ -507,6 +511,8 @@ impl Topology {
 
         self.dead_edges.insert(edge_id);
         self.dead_vertices.insert(dead_v);
+
+        Ok(())
     }
 
     /// **kef** — Kill Edge-Face.
@@ -514,12 +520,16 @@ impl Topology {
     /// Merges the two faces adjacent to `edge` into a single face.
     ///
     /// ΔV = 0, ΔE = -1, ΔF = -1
-    pub fn kef(&mut self, edge: EdgeId) -> FaceId {
+    pub fn kef(&mut self, edge: EdgeId) -> Result<FaceId, KernelError> {
         let [c0, c1] = self.edges[edge.0].halfedges;
         let face0 = self.halfedges[c0.0].face;
         let face1 = self.halfedges[c1.0].face;
         let loop0 = self.halfedges[c0.0].loop_id;
-        debug_assert_ne!(face0, face1, "kef: halfedges must be on different faces");
+        if face0 == face1 {
+            return Err(KernelError::InvalidInput(
+                "kef: both halfedges must be on different faces".to_string(),
+            ));
+        }
 
         let c0_prev = self.halfedges[c0.0].prev;
         let c0_next = self.halfedges[c0.0].next;
@@ -561,7 +571,7 @@ impl Topology {
         self.dead_edges.insert(edge);
         self.dead_faces.insert(face1);
 
-        face1
+        Ok(face1)
     }
 
     /// **kemr** — Kill Edge Make Ring.
@@ -570,18 +580,20 @@ impl Topology {
     /// into an outer loop and a new inner loop (hole).
     ///
     /// ΔV = 0, ΔE = -1, ΔF = 0, ΔLoops = +1
-    pub fn kemr(&mut self, halfedge: HalfEdgeId) -> LoopId {
+    pub fn kemr(&mut self, halfedge: HalfEdgeId) -> Result<LoopId, KernelError> {
         let twin = self.halfedges[halfedge.0].twin;
         let face_id = self.halfedges[halfedge.0].face;
         let outer_loop_id = self.halfedges[halfedge.0].loop_id;
-        debug_assert_eq!(
-            self.halfedges[twin.0].face, face_id,
-            "kemr: halfedges must share a face"
-        );
-        debug_assert_eq!(
-            self.halfedges[twin.0].loop_id, outer_loop_id,
-            "kemr: halfedges must share a loop"
-        );
+        if self.halfedges[twin.0].face != face_id {
+            return Err(KernelError::InvalidInput(
+                "kemr: halfedges must share a face".to_string(),
+            ));
+        }
+        if self.halfedges[twin.0].loop_id != outer_loop_id {
+            return Err(KernelError::InvalidInput(
+                "kemr: halfedges must share a loop".to_string(),
+            ));
+        }
 
         let edge_id = self.halfedges[halfedge.0].edge;
         let halfedge_prev = self.halfedges[halfedge.0].prev;
@@ -625,7 +637,7 @@ impl Topology {
 
         self.dead_edges.insert(edge_id);
 
-        new_loop_id
+        Ok(new_loop_id)
     }
 
     /// **mekr** — Make Edge Kill Ring.
@@ -635,18 +647,20 @@ impl Topology {
     /// Caller must attach a gap value to the new edge in `GeometryStore`.
     ///
     /// ΔV = 0, ΔE = +1, ΔF = 0, ΔLoops = -1
-    pub fn mekr(&mut self, outer_halfedge: HalfEdgeId, inner_halfedge: HalfEdgeId) -> EdgeId {
+    pub fn mekr(&mut self, outer_halfedge: HalfEdgeId, inner_halfedge: HalfEdgeId) -> Result<EdgeId, KernelError> {
         let face_id = self.halfedges[outer_halfedge.0].face;
         let outer_loop_id = self.halfedges[outer_halfedge.0].loop_id;
         let inner_loop_id = self.halfedges[inner_halfedge.0].loop_id;
-        debug_assert_ne!(
-            outer_loop_id, inner_loop_id,
-            "mekr: halfedges must be on different loops"
-        );
-        debug_assert_eq!(
-            self.halfedges[inner_halfedge.0].face, face_id,
-            "mekr: halfedges must be on the same face"
-        );
+        if outer_loop_id == inner_loop_id {
+            return Err(KernelError::InvalidInput(
+                "mekr: halfedges must be on different loops".to_string(),
+            ));
+        }
+        if self.halfedges[inner_halfedge.0].face != face_id {
+            return Err(KernelError::InvalidInput(
+                "mekr: halfedges must be on the same face".to_string(),
+            ));
+        }
 
         let v_outer = self.halfedges[outer_halfedge.0].start;
         let v_inner = self.halfedges[inner_halfedge.0].start;
@@ -704,7 +718,7 @@ impl Topology {
         self.edge_lookup.insert((v_outer, v_inner), edge_id);
         self.edge_lookup.insert((v_inner, v_outer), edge_id);
 
-        edge_id
+        Ok(edge_id)
     }
 
     fn upsert_directed_edge(
