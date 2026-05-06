@@ -10,6 +10,7 @@ pub use store::GeometryStore;
 pub use surface::{EvaluateSurface, Surface};
 
 pub type Vec3 = glam::f64::DVec3;
+pub type Vec2 = glam::f64::DVec2;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CurveId(pub usize);
