@@ -1,5 +1,23 @@
-use super::{Curve, Interval, Plane, Surface, Vec3};
-use crate::topology::{EdgeId, FaceId, VertexId};
+use super::{Curve, Curve2dId, Interval, Plane, Surface, Vec3};
+use crate::topology::{EdgeId, FaceId, HalfEdgeId, VertexId};
+
+/// Per-half-edge geometric parameters on the edge curve and the adjacent face surface.
+#[derive(Clone, Debug)]
+pub struct HalfEdgeGeom {
+    /// Parameter on the edge curve at the start vertex.
+    pub t_start: f64,
+    /// Parameter on the edge curve at the end vertex.
+    pub t_end: f64,
+    /// UV coordinate on the adjacent face surface at the start vertex.
+    pub uv_start: (f64, f64),
+    /// UV coordinate on the adjacent face surface at the end vertex.
+    pub uv_end: (f64, f64),
+    /// |curve.point_at(t_start) - vertex_position[start]| — how well the
+    /// curve endpoint matches the stored vertex position.
+    pub endpoint_residual: f64,
+    /// Optional 2D p-curve in the face's UV space.
+    pub pcurve: Option<Curve2dId>,
+}
 
 /// Geometry attached to topology entities via parallel Vecs indexed by entity ID.
 ///
@@ -23,6 +41,9 @@ pub struct GeometryStore {
     /// Observed gap per edge, indexed by `EdgeId.0`.
     /// 0.0 means watertight; positive values are measured gaps.
     pub edge_gaps: Vec<f64>,
+
+    /// Geometric parameters per half-edge, indexed by `HalfEdgeId.0`.
+    halfedge_geom: Vec<Option<HalfEdgeGeom>>,
 }
 
 impl GeometryStore {
@@ -34,6 +55,7 @@ impl GeometryStore {
             edge_curves: Vec::new(),
             curves: Vec::new(),
             edge_gaps: Vec::new(),
+            halfedge_geom: Vec::new(),
         }
     }
 
@@ -99,10 +121,50 @@ impl GeometryStore {
         self.edge_gaps.push(gap);
         id
     }
+
+    // ── HalfEdge geometry ─────────────────────────────────────────────────────────
+
+    pub fn set_halfedge_geom(&mut self, id: HalfEdgeId, geom: HalfEdgeGeom) {
+        let idx = id.0;
+        if self.halfedge_geom.len() <= idx {
+            self.halfedge_geom.resize_with(idx + 1, || None);
+        }
+        self.halfedge_geom[idx] = Some(geom);
+    }
+
+    pub fn halfedge_geom(&self, id: HalfEdgeId) -> Option<&HalfEdgeGeom> {
+        self.halfedge_geom.get(id.0)?.as_ref()
+    }
 }
 
 impl Default for GeometryStore {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::topology::HalfEdgeId;
+
+    #[test]
+    fn push_halfedge_geom_roundtrip() {
+        let mut store = GeometryStore::new();
+        let he = HalfEdgeId(0);
+        let geom = HalfEdgeGeom {
+            t_start: 0.0,
+            t_end: 1.0,
+            uv_start: (0.0, 0.0),
+            uv_end: (1.0, 0.0),
+            endpoint_residual: 0.0,
+            pcurve: None,
+        };
+        store.set_halfedge_geom(he, geom);
+        let retrieved = store.halfedge_geom(he).expect("must be present");
+        assert_eq!(retrieved.t_start, 0.0);
+        assert_eq!(retrieved.t_end, 1.0);
+        assert_eq!(retrieved.endpoint_residual, 0.0);
+        assert!(retrieved.pcurve.is_none());
     }
 }
