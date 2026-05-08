@@ -7,12 +7,10 @@ pub mod surface;
 
 pub use curve::{Curve, EvaluateCurve};
 pub use curve2d::{Curve2d, EvaluateCurve2d};
+use glam::DVec3;
 pub use orientation::{Orientation, face_normal, halfedge_direction, loop_winding};
 pub use store::GeometryStore;
 pub use surface::{EvaluateSurface, Surface};
-
-pub type Vec3 = glam::f64::DVec3;
-pub type Vec2 = glam::f64::DVec2;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CurveId(pub usize);
@@ -32,7 +30,10 @@ pub struct Interval {
 
 impl Interval {
     pub fn new(start: f64, end: f64) -> Self {
-        debug_assert!(start <= end, "Interval: start ({start}) must be ≤ end ({end})");
+        debug_assert!(
+            start <= end,
+            "Interval: start ({start}) must be ≤ end ({end})"
+        );
         Self { start, end }
     }
 
@@ -47,23 +48,23 @@ impl Interval {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plane {
-    pub normal: Vec3,
+    pub normal: DVec3,
     pub offset: f64,
 }
 
 impl Plane {
-    pub fn new(normal: Vec3, point: Vec3) -> Option<Self> {
+    pub fn new(normal: DVec3, point: DVec3) -> Option<Self> {
         Some(Self {
             normal: normal.try_normalize()?,
             offset: -normal.dot(point),
         })
     }
 
-    pub fn from_points(a: Vec3, b: Vec3, c: Vec3) -> Option<Self> {
+    pub fn from_points(a: DVec3, b: DVec3, c: DVec3) -> Option<Self> {
         Self::new((b - a).cross(c - a), a)
     }
 
-    pub fn signed_distance(self, point: Vec3) -> f64 {
+    pub fn signed_distance(self, point: DVec3) -> f64 {
         self.normal.dot(point) + self.offset
     }
 }

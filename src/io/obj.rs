@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
+use glam::DVec3;
+
 use crate::Kernel;
 
 /// Export `kernel` as a Wavefront OBJ string for quick mesh inspection.
@@ -31,7 +33,7 @@ pub fn export_obj(kernel: &Kernel) -> String {
             .vertex_positions
             .get(v.id.0)
             .copied()
-            .unwrap_or(crate::geometry::Vec3::ZERO);
+            .unwrap_or(DVec3::ZERO);
         writeln!(buf, "v {} {} {}", p.x, p.y, p.z).unwrap();
         vid_to_obj.insert(v.id.0, next_obj);
         next_obj += 1;

@@ -37,12 +37,7 @@ pub fn export_json(kernel: &Kernel) -> String {
         write!(
             buf,
             "{{\"id\":{}, \"dead\":{}, \"vertices\":[{},{}], \"halfedges\":[{},{}]}}",
-            e.id.0,
-            dead,
-            e.vertices[0].0,
-            e.vertices[1].0,
-            e.halfedges[0].0,
-            e.halfedges[1].0,
+            e.id.0, dead, e.vertices[0].0, e.vertices[1].0, e.halfedges[0].0, e.halfedges[1].0,
         )
         .unwrap();
     }
@@ -109,7 +104,13 @@ pub fn export_json(kernel: &Kernel) -> String {
     for (i, s) in topo.shells().iter().enumerate() {
         let faces: Vec<_> = s.faces.iter().map(|f| f.0.to_string()).collect();
         sep(&mut buf, i);
-        write!(buf, "{{\"id\":{}, \"faces\":[{}]}}", s.id.0, faces.join(",")).unwrap();
+        write!(
+            buf,
+            "{{\"id\":{}, \"faces\":[{}]}}",
+            s.id.0,
+            faces.join(",")
+        )
+        .unwrap();
     }
     writeln!(buf, "]").unwrap();
 
@@ -154,11 +155,11 @@ fn sep(buf: &mut String, i: usize) {
 
 fn surface_tag(s: &Surface) -> &'static str {
     match s {
-        Surface::Plane(_)    => "Plane",
+        Surface::Plane(_) => "Plane",
         Surface::Cylinder(_) => "Cylinder",
-        Surface::Cone(_)     => "Cone",
-        Surface::Sphere(_)   => "Sphere",
-        Surface::Torus(_)    => "Torus",
+        Surface::Cone(_) => "Cone",
+        Surface::Sphere(_) => "Sphere",
+        Surface::Torus(_) => "Torus",
     }
 }
 

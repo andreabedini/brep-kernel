@@ -1,5 +1,7 @@
+use glam::DVec3;
 use std::collections::HashMap;
-use super::{Curve, Curve2d, Interval, Plane, Surface, Vec3};
+
+use super::{Curve, Curve2d, Interval, Plane, Surface};
 use crate::topology::{EdgeId, FaceId, HalfEdgeId, LoopId, VertexId};
 
 /// Per-half-edge geometric parameters on the edge curve and the adjacent face surface.
@@ -40,7 +42,7 @@ pub struct TrimCurve {
 /// `face_surfaces` and `edge_curves` are per-entity indexes into those arenas.
 pub struct GeometryStore {
     /// One entry per vertex, indexed by `VertexId.0`.
-    pub vertex_positions: Vec<Vec3>,
+    pub vertex_positions: Vec<DVec3>,
 
     /// Indices into `surfaces`, one per face, indexed by `FaceId.0`.
     face_surfaces: Vec<usize>,
@@ -79,13 +81,13 @@ impl GeometryStore {
 
     // ── Vertex ────────────────────────────────────────────────────────────────
 
-    pub fn push_vertex_position(&mut self, pos: Vec3) -> VertexId {
+    pub fn push_vertex_position(&mut self, pos: DVec3) -> VertexId {
         let id = VertexId(self.vertex_positions.len());
         self.vertex_positions.push(pos);
         id
     }
 
-    pub fn vertex_position(&self, id: VertexId) -> Vec3 {
+    pub fn vertex_position(&self, id: VertexId) -> DVec3 {
         self.vertex_positions[id.0]
     }
 
@@ -173,6 +175,8 @@ impl Default for GeometryStore {
 
 #[cfg(test)]
 mod tests {
+    use glam::DVec2;
+
     use super::*;
     use crate::topology::HalfEdgeId;
 
@@ -198,22 +202,25 @@ mod tests {
 
     #[test]
     fn trim_loop_roundtrip() {
-        use crate::topology::LoopId;
         use crate::geometry::{
             Interval,
             curve::{Curve, Line},
             curve2d::{Curve2d, Line2d},
         };
+        use crate::topology::LoopId;
 
         let mut store = GeometryStore::new();
         let loop_id = LoopId(0);
 
         let tc = TrimCurve {
             curve_2d: Curve2d::Line(Line2d {
-                origin: crate::geometry::Vec2::ZERO,
-                direction: crate::geometry::Vec2::X,
+                origin: DVec2::ZERO,
+                direction: DVec2::X,
             }),
-            curve_3d: Curve::Line(Line { origin: Vec3::ZERO, direction: Vec3::X }),
+            curve_3d: Curve::Line(Line {
+                origin: DVec3::ZERO,
+                direction: DVec3::X,
+            }),
             interval: Interval::new(0.0, 1.0),
             tolerance: 1e-10,
         };
@@ -233,22 +240,28 @@ mod tests {
         //
         // At any t in [0,1]: curve_3d(t) == surface(curve_2d(t)) == (t, 0, 0), so error is 0.
         use crate::geometry::{
-            EvaluateSurface, Interval, Plane, Surface, Vec2, Vec3,
+            DVec3, EvaluateSurface, Interval, Plane, Surface,
             curve::{Curve, EvaluateCurve, Line},
             curve2d::{Curve2d, EvaluateCurve2d, Line2d},
         };
 
-        let curve_3d = Curve::Line(Line { origin: Vec3::ZERO, direction: Vec3::X });
-        let curve_2d = Curve2d::Line(Line2d { origin: Vec2::ZERO, direction: Vec2::X });
+        let curve_3d = Curve::Line(Line {
+            origin: DVec3::ZERO,
+            direction: DVec3::X,
+        });
+        let curve_2d = Curve2d::Line(Line2d {
+            origin: DVec2::ZERO,
+            direction: DVec2::X,
+        });
         let interval = Interval::new(0.0, 1.0);
-        let surface = Surface::Plane(Plane::new(Vec3::Z, Vec3::ZERO).unwrap());
+        let surface = Surface::Plane(Plane::new(DVec3::Z, DVec3::ZERO).unwrap());
 
         // Compute tolerance by sampling 20 points over the interval.
         let n_samples = 20;
         let mut max_error = 0.0_f64;
         for i in 0..=n_samples {
-            let t = interval.start
-                + (interval.end - interval.start) * (i as f64 / n_samples as f64);
+            let t =
+                interval.start + (interval.end - interval.start) * (i as f64 / n_samples as f64);
             let p3 = curve_3d.point_at(t);
             let uv = curve_2d.point_at(t);
             let p_surf = surface.point_at(uv.x, uv.y);

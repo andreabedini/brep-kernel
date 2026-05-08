@@ -10,8 +10,8 @@ use eframe::{
     egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor},
     wgpu::{self, util::DeviceExt},
 };
+use glam::{DVec3, Mat4, Vec3};
 use kernel::Kernel;
-use kernel::geometry::Vec3;
 use kernel::mesh::DisplayMesh;
 use kernel::topology::{EdgeId, FaceId};
 
@@ -106,7 +106,8 @@ impl CallbackTrait for ViewportCallback {
             1.0
         };
         let uniform = Uniforms {
-            mvp: make_mvp(self.params.yaw, self.params.pitch, self.params.zoom, aspect),
+            mvp: make_mvp(self.params.yaw, self.params.pitch, self.params.zoom, aspect)
+                .to_cols_array_2d(),
         };
         queue.write_buffer(
             &self.renderer.lock().unwrap().uniform_buffer,
@@ -257,14 +258,18 @@ impl ViewportRenderer {
             }
             _ => {}
         }
+
         let fv = face_vertices(mesh, &face_colors);
+
         let ev = edge_vertices(mesh, &edge_colors);
+
         self.face_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("brep viewport face vertices"),
             contents: bytemuck::cast_slice(&fv),
             usage: wgpu::BufferUsages::VERTEX,
         });
         self.face_vertex_count = fv.len() as u32;
+
         self.edge_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("brep viewport edge vertices"),
             contents: bytemuck::cast_slice(&ev),
@@ -344,7 +349,7 @@ fn create_pipeline(
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuVertex {
-    position: [f32; 3],
+    position: Vec3,
     color: [f32; 4],
 }
 
@@ -378,12 +383,7 @@ struct Uniforms {
 impl Uniforms {
     fn identity() -> Self {
         Self {
-            mvp: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
+            mvp: Mat4::IDENTITY.to_cols_array_2d(),
         }
     }
 }
@@ -403,15 +403,22 @@ fn face_vertices(
                 mesh.vertices[triangle[2]],
             );
             let shade =
-                ((0.55 + normal.dot(Vec3::new(0.25, 0.35, 0.9)).max(0.0) * 0.35).min(0.95)) as f32;
+                ((0.55 + normal.dot(DVec3::new(0.25, 0.35, 0.9)).max(0.0) * 0.35).min(0.95)) as f32;
+
             [0.20 * shade, 0.48 * shade, 0.70 * shade, 0.32_f32]
         };
-        for index in triangle {
-            vertices.push(GpuVertex {
-                position: vec_to_array(mesh.vertices[*index]),
-                color,
-            });
-        }
+        vertices.push(GpuVertex {
+            position: mesh.vertices[triangle.x].as_vec3(),
+            color,
+        });
+        vertices.push(GpuVertex {
+            position: mesh.vertices[triangle.y].as_vec3(),
+            color,
+        });
+        vertices.push(GpuVertex {
+            position: mesh.vertices[triangle.z].as_vec3(),
+            color,
+        });
     }
     vertices
 }
@@ -426,22 +433,20 @@ fn edge_vertices(
             .get(&edge_id)
             .copied()
             .unwrap_or([0.07, 0.09, 0.10, 1.0]);
-        for index in segment {
-            vertices.push(GpuVertex {
-                position: vec_to_array(mesh.vertices[*index]),
-                color,
-            });
-        }
+        vertices.push(GpuVertex {
+            position: mesh.vertices[segment.x].as_vec3(),
+            color,
+        });
+        vertices.push(GpuVertex {
+            position: mesh.vertices[segment.y].as_vec3(),
+            color,
+        });
     }
     vertices
 }
 
-fn triangle_normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
-    (b - a).cross(c - a).try_normalize().unwrap_or(Vec3::ZERO)
-}
-
-fn vec_to_array(v: Vec3) -> [f32; 3] {
-    [v.x as f32, v.y as f32, v.z as f32]
+fn triangle_normal(a: DVec3, b: DVec3, c: DVec3) -> DVec3 {
+    (b - a).cross(c - a).try_normalize().unwrap_or(DVec3::ZERO)
 }
 
 #[derive(Clone, Copy)]
@@ -451,25 +456,16 @@ struct ProjectedVertex {
     visible: bool,
 }
 
-fn project_to_screen(point: Vec3, mvp: [[f32; 4]; 4], rect: Rect) -> ProjectedVertex {
-    let clip = mat4_transform(mvp, [point.x as f32, point.y as f32, point.z as f32, 1.0]);
-    if clip[3].abs() <= f32::EPSILON {
-        return ProjectedVertex {
-            pos: rect.center(),
-            depth: f32::INFINITY,
-            visible: false,
-        };
-    }
-
-    let ndc = [clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]];
-    let visible = (-1.0..=1.0).contains(&ndc[0])
-        && (-1.0..=1.0).contains(&ndc[1])
-        && (0.0..=1.0).contains(&ndc[2]);
+fn project_to_screen(point: DVec3, mvp: Mat4, rect: Rect) -> ProjectedVertex {
+    let ndc = mvp.project_point3(point.as_vec3());
+    let visible = (-1.0..=1.0).contains(&ndc.x)
+        && (-1.0..=1.0).contains(&ndc.y)
+        && (0.0..=1.0).contains(&ndc.z);
 
     ProjectedVertex {
         pos: Pos2::new(
-            rect.left() + (ndc[0] + 1.0) * 0.5 * rect.width(),
-            rect.top() + (1.0 - ndc[1]) * 0.5 * rect.height(),
+            rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
+            rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
         ),
         depth: ndc[2],
         visible,
@@ -508,84 +504,12 @@ fn point_in_triangle(point: Pos2, a: Pos2, b: Pos2, c: Pos2) -> bool {
     u >= 0.0 && v >= 0.0 && u + v <= 1.0
 }
 
-fn make_mvp(yaw: f32, pitch: f32, zoom: f32, aspect: f32) -> [[f32; 4]; 4] {
-    let model = mat4_mul(rotation_x(pitch), rotation_y(yaw));
-    let view = translation(0.0, 0.0, -zoom);
-    let projection = perspective(45.0_f32.to_radians(), aspect, 0.1, 100.0);
-    mat4_mul(projection, mat4_mul(view, model))
-}
+fn make_mvp(yaw: f32, pitch: f32, zoom: f32, aspect: f32) -> Mat4 {
+    let model = Mat4::from_rotation_x(pitch) * Mat4::from_rotation_y(yaw);
+    let view = Mat4::from_translation(Vec3::new(0.0, 0.0, -zoom));
+    let projection = Mat4::perspective_rh(45.0_f32.to_radians(), aspect, 0.1, 100.0);
 
-fn rotation_x(angle: f32) -> [[f32; 4]; 4] {
-    let (s, c) = angle.sin_cos();
-    [
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, c, s, 0.0],
-        [0.0, -s, c, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ]
-}
-
-fn rotation_y(angle: f32) -> [[f32; 4]; 4] {
-    let (s, c) = angle.sin_cos();
-    [
-        [c, 0.0, -s, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [s, 0.0, c, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ]
-}
-
-fn translation(x: f32, y: f32, z: f32) -> [[f32; 4]; 4] {
-    [
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [x, y, z, 1.0],
-    ]
-}
-
-fn perspective(fovy: f32, aspect: f32, near: f32, far: f32) -> [[f32; 4]; 4] {
-    let f = 1.0 / (fovy * 0.5).tan();
-    [
-        [f / aspect, 0.0, 0.0, 0.0],
-        [0.0, f, 0.0, 0.0],
-        [0.0, 0.0, far / (near - far), -1.0],
-        [0.0, 0.0, (near * far) / (near - far), 0.0],
-    ]
-}
-
-fn mat4_mul(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
-    let mut out = [[0.0; 4]; 4];
-    for col in 0..4 {
-        for row in 0..4 {
-            out[col][row] = a[0][row] * b[col][0]
-                + a[1][row] * b[col][1]
-                + a[2][row] * b[col][2]
-                + a[3][row] * b[col][3];
-        }
-    }
-    out
-}
-
-fn mat4_transform(matrix: [[f32; 4]; 4], vector: [f32; 4]) -> [f32; 4] {
-    [
-        matrix[0][0] * vector[0]
-            + matrix[1][0] * vector[1]
-            + matrix[2][0] * vector[2]
-            + matrix[3][0] * vector[3],
-        matrix[0][1] * vector[0]
-            + matrix[1][1] * vector[1]
-            + matrix[2][1] * vector[2]
-            + matrix[3][1] * vector[3],
-        matrix[0][2] * vector[0]
-            + matrix[1][2] * vector[1]
-            + matrix[2][2] * vector[2]
-            + matrix[3][2] * vector[3],
-        matrix[0][3] * vector[0]
-            + matrix[1][3] * vector[1]
-            + matrix[2][3] * vector[2]
-            + matrix[3][3] * vector[3],
-    ]
+    projection * view * model
 }
 
 const VIEWPORT_SHADER: &str = r#"

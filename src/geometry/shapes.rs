@@ -1,7 +1,9 @@
+use glam::DVec3;
+
 use crate::{
     Kernel,
     geometry::{
-        Interval, Plane, Vec3,
+        Interval, Plane,
         curve::{Curve, EvaluateCurve, Line},
     },
 };
@@ -22,14 +24,14 @@ pub fn cuboid(size: [f64; 3]) -> Kernel {
 
     // Positions — indexed so v[i].0 == i.
     let positions = [
-        Vec3::new(-hx, -hy, -hz), // 0 left-front-bottom
-        Vec3::new(hx, -hy, -hz),  // 1 right-front-bottom
-        Vec3::new(hx, hy, -hz),   // 2 right-back-bottom
-        Vec3::new(-hx, hy, -hz),  // 3 left-back-bottom
-        Vec3::new(-hx, -hy, hz),  // 4 left-front-top
-        Vec3::new(hx, -hy, hz),   // 5 right-front-top
-        Vec3::new(hx, hy, hz),    // 6 right-back-top
-        Vec3::new(-hx, hy, hz),   // 7 left-back-top
+        DVec3::new(-hx, -hy, -hz), // 0 left-front-bottom
+        DVec3::new(hx, -hy, -hz),  // 1 right-front-bottom
+        DVec3::new(hx, hy, -hz),   // 2 right-back-bottom
+        DVec3::new(-hx, hy, -hz),  // 3 left-back-bottom
+        DVec3::new(-hx, -hy, hz),  // 4 left-front-top
+        DVec3::new(hx, -hy, hz),   // 5 right-front-top
+        DVec3::new(hx, hy, hz),    // 6 right-back-top
+        DVec3::new(-hx, hy, hz),   // 7 left-back-top
     ];
     for pos in positions {
         kernel.geom.push_vertex_position(pos);
@@ -83,10 +85,10 @@ pub fn square_lamina(size: f64) -> Kernel {
     let v: [_; 4] = std::array::from_fn(|_| kernel.topo.add_vertex());
 
     let positions = [
-        Vec3::new(-h, -h, 0.0),
-        Vec3::new(h, -h, 0.0),
-        Vec3::new(h, h, 0.0),
-        Vec3::new(-h, h, 0.0),
+        DVec3::new(-h, -h, 0.0),
+        DVec3::new(h, -h, 0.0),
+        DVec3::new(h, h, 0.0),
+        DVec3::new(-h, h, 0.0),
     ];
     for pos in positions {
         kernel.geom.push_vertex_position(pos);

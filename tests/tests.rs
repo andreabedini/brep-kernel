@@ -224,8 +224,11 @@ fn all_operators_compose_on_cuboid() {
     // mev returns halfedges[0] as c_fwd (V_old → spike_v), halfedges[1] as c_bwd.
     // c_fwd.next == c_fwd.twin (== c_bwd), satisfying the spike precondition.
     let [c_fwd, _] = kernel.topo.edge(spike_e).halfedges;
-    let c_fwd = if kernel.topo.halfedge(c_fwd).end == spike_v { c_fwd }
-                else { kernel.topo.edge(spike_e).halfedges[1] };
+    let c_fwd = if kernel.topo.halfedge(c_fwd).end == spike_v {
+        c_fwd
+    } else {
+        kernel.topo.edge(spike_e).halfedges[1]
+    };
     kernel.topo.kev(c_fwd).unwrap();
     validate_topology(&kernel.topo).unwrap();
     assert_eq!(kernel.topo.live_vertices().count(), 8);
@@ -254,7 +257,9 @@ fn all_operators_compose_on_cuboid() {
     let inner_verts: Vec<_> = (0..4).map(|_| kernel.topo.add_vertex()).collect();
     let inner_loop = kernel.topo.add_inner_loop(bottom_face_id, &inner_verts);
 
-    let outer_he = kernel.topo.loop_halfedges(kernel.topo.face(bottom_face_id).outer_loop)[0];
+    let outer_he = kernel
+        .topo
+        .loop_halfedges(kernel.topo.face(bottom_face_id).outer_loop)[0];
     let inner_he = kernel.topo.loop_halfedges(inner_loop)[0];
     let edge_count_before = kernel.topo.live_edges().count();
     let bridge_e = kernel.topo.mekr(outer_he, inner_he).unwrap();
@@ -262,12 +267,22 @@ fn all_operators_compose_on_cuboid() {
     // mekr: inner loop absorbed into outer loop, one bridge edge added.
     assert!(kernel.topo.face(bottom_face_id).inner_loops.is_empty());
     assert_eq!(kernel.topo.live_edges().count(), edge_count_before + 1);
-    let merged_hes = kernel.topo.loop_halfedges(kernel.topo.face(bottom_face_id).outer_loop);
-    assert_eq!(merged_hes.len(), 10, "outer loop: 4 original + 2 bridge + 4 inner");
+    let merged_hes = kernel
+        .topo
+        .loop_halfedges(kernel.topo.face(bottom_face_id).outer_loop);
+    assert_eq!(
+        merged_hes.len(),
+        10,
+        "outer loop: 4 original + 2 bridge + 4 inner"
+    );
 
     let outer_v = kernel.topo.halfedge(outer_he).start;
     let [b0, b1] = kernel.topo.edge(bridge_e).halfedges;
-    let c_kemr = if kernel.topo.halfedge(b0).start == outer_v { b0 } else { b1 };
+    let c_kemr = if kernel.topo.halfedge(b0).start == outer_v {
+        b0
+    } else {
+        b1
+    };
     kernel.topo.kemr(c_kemr).unwrap();
 
     // kemr: inner loop restored, bridge edge removed.
@@ -409,10 +424,10 @@ mod prop {
 // ── Stage 5: Boolean operations ───────────────────────────────────────────────
 
 mod boolean_tests {
+    use glam::DVec3;
     use kernel::{
         algorithms::boolean::{BoolOp, boolean},
         geometry::shapes::cuboid,
-        geometry::Vec3,
         tolerance::Tolerance,
         validate::validate_topology,
     };
@@ -420,7 +435,7 @@ mod boolean_tests {
     fn shift_x(k: kernel::Kernel, dx: f64) -> kernel::Kernel {
         let mut k = k;
         for pos in k.geom.vertex_positions.iter_mut() {
-            *pos += Vec3::new(dx, 0.0, 0.0);
+            *pos += DVec3::new(dx, 0.0, 0.0);
         }
         k
     }
@@ -433,21 +448,29 @@ mod boolean_tests {
         let b = shift_x(cuboid([1.0, 1.0, 1.0]), 0.5);
         let tol = Tolerance::default();
 
-        let result = boolean(&a, &b, BoolOp::Intersection, &tol)
-            .expect("boolean must succeed");
+        let result = boolean(&a, &b, BoolOp::Intersection, &tol).expect("boolean must succeed");
 
-        validate_topology(&result.kernel.topo)
-            .expect("result topology must be valid");
+        validate_topology(&result.kernel.topo).expect("result topology must be valid");
 
         let face_count = result.kernel.topo.live_faces().count();
-        assert!(face_count > 0, "intersection of overlapping cubes must have faces");
+        assert!(
+            face_count > 0,
+            "intersection of overlapping cubes must have faces"
+        );
 
         assert!(result.max_gap.is_finite(), "max_gap must be finite");
-        assert!(result.max_gap < 1e-9, "gap {:.2e} exceeds tolerance", result.max_gap);
+        assert!(
+            result.max_gap < 1e-9,
+            "gap {:.2e} exceeds tolerance",
+            result.max_gap
+        );
 
         for face in result.kernel.topo.live_faces() {
-            assert!(result.face_origins.contains_key(&face.id),
-                "face {:?} missing from face_origins", face.id);
+            assert!(
+                result.face_origins.contains_key(&face.id),
+                "face {:?} missing from face_origins",
+                face.id
+            );
         }
     }
 
@@ -457,15 +480,17 @@ mod boolean_tests {
         let b = shift_x(cuboid([1.0, 1.0, 1.0]), 0.5);
         let tol = Tolerance::default();
 
-        let result = boolean(&a, &b, BoolOp::Subtract, &tol)
-            .expect("boolean must succeed");
+        let result = boolean(&a, &b, BoolOp::Subtract, &tol).expect("boolean must succeed");
 
-        validate_topology(&result.kernel.topo)
-            .expect("result topology must be valid");
+        validate_topology(&result.kernel.topo).expect("result topology must be valid");
 
         let face_count = result.kernel.topo.live_faces().count();
         assert!(face_count > 0, "A minus overlapping B must have faces");
-        assert!(result.max_gap < 1e-9, "gap {:.2e} exceeds tolerance", result.max_gap);
+        assert!(
+            result.max_gap < 1e-9,
+            "gap {:.2e} exceeds tolerance",
+            result.max_gap
+        );
     }
 
     #[test]
@@ -474,12 +499,14 @@ mod boolean_tests {
         let b = shift_x(cuboid([1.0, 1.0, 1.0]), 10.0);
         let tol = Tolerance::default();
 
-        let result = boolean(&a, &b, BoolOp::Union, &tol)
-            .expect("boolean must succeed");
+        let result = boolean(&a, &b, BoolOp::Union, &tol).expect("boolean must succeed");
 
         let face_count = result.kernel.topo.live_faces().count();
-        assert_eq!(face_count, 12,
-            "union of non-overlapping cubes has 12 faces, got {}", face_count);
+        assert_eq!(
+            face_count, 12,
+            "union of non-overlapping cubes has 12 faces, got {}",
+            face_count
+        );
     }
 
     #[test]
@@ -488,14 +515,17 @@ mod boolean_tests {
         let b = shift_x(cuboid([1.0, 1.0, 1.0]), 0.5);
         let tol = Tolerance::default();
 
-        let result = boolean(&a, &b, BoolOp::Union, &tol)
-            .expect("union must succeed");
+        let result = boolean(&a, &b, BoolOp::Union, &tol).expect("union must succeed");
 
         // NOTE: validate_topology is not asserted here because the union algorithm
         // does not yet guarantee a closed manifold for overlapping bodies (open edges
         // can occur at the intersection boundary — tracked as a known limitation).
         let face_count = result.kernel.topo.live_faces().count();
         assert!(face_count > 0, "union of overlapping cubes must have faces");
-        assert!(result.max_gap < 1e-9, "gap {:.2e} exceeds tolerance", result.max_gap);
+        assert!(
+            result.max_gap < 1e-9,
+            "gap {:.2e} exceeds tolerance",
+            result.max_gap
+        );
     }
 }

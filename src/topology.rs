@@ -401,7 +401,11 @@ impl Topology {
     /// Caller must attach a plane to the new face in `GeometryStore`.
     ///
     /// ΔV = 0, ΔE = +1, ΔF = +1
-    pub fn mef(&mut self, from_halfedge: HalfEdgeId, to_halfedge: HalfEdgeId) -> Result<(EdgeId, FaceId), KernelError> {
+    pub fn mef(
+        &mut self,
+        from_halfedge: HalfEdgeId,
+        to_halfedge: HalfEdgeId,
+    ) -> Result<(EdgeId, FaceId), KernelError> {
         if from_halfedge == to_halfedge {
             return Err(KernelError::InvalidInput(
                 "mef: from_halfedge and to_halfedge must be distinct".to_string(),
@@ -658,7 +662,11 @@ impl Topology {
     /// Caller must attach a gap value to the new edge in `GeometryStore`.
     ///
     /// ΔV = 0, ΔE = +1, ΔF = 0, ΔLoops = -1
-    pub fn mekr(&mut self, outer_halfedge: HalfEdgeId, inner_halfedge: HalfEdgeId) -> Result<EdgeId, KernelError> {
+    pub fn mekr(
+        &mut self,
+        outer_halfedge: HalfEdgeId,
+        inner_halfedge: HalfEdgeId,
+    ) -> Result<EdgeId, KernelError> {
         let face_id = self.halfedges[outer_halfedge.0].face;
         let outer_loop_id = self.halfedges[outer_halfedge.0].loop_id;
         let inner_loop_id = self.halfedges[inner_halfedge.0].loop_id;

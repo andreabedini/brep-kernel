@@ -1,5 +1,7 @@
+use glam::DVec3;
+
 use crate::Kernel;
-use crate::geometry::{EvaluateSurface, Vec3};
+use crate::geometry::EvaluateSurface;
 use crate::topology::{FaceId, HalfEdgeId, LoopId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,11 +16,11 @@ pub enum Orientation {
 /// For planar surfaces the normal is constant and this is exact. For curved surfaces
 /// this returns the normal at the surface's parameter origin, which may not represent
 /// the face's average normal.
-pub fn face_normal(kernel: &Kernel, face: FaceId) -> Vec3 {
+pub fn face_normal(kernel: &Kernel, face: FaceId) -> DVec3 {
     kernel.geom.face_surface(face).normal_at(0.0, 0.0)
 }
 
-fn signed_area(kernel: &Kernel, loop_id: LoopId, normal: Vec3) -> f64 {
+fn signed_area(kernel: &Kernel, loop_id: LoopId, normal: DVec3) -> f64 {
     let verts = kernel.topo.loop_vertices(loop_id);
     let n = verts.len();
     if n < 3 {
@@ -49,7 +51,7 @@ pub fn loop_winding(kernel: &Kernel, loop_id: LoopId) -> Orientation {
 }
 
 /// Unit vector from the start vertex to the end vertex of `he`.
-pub fn halfedge_direction(kernel: &Kernel, he: HalfEdgeId) -> Vec3 {
+pub fn halfedge_direction(kernel: &Kernel, he: HalfEdgeId) -> DVec3 {
     let h = kernel.topo.halfedge(he);
     let start = kernel.geom.vertex_position(h.start);
     let end = kernel.geom.vertex_position(h.end);
@@ -66,7 +68,12 @@ mod tests {
         let kernel = cuboid([2.0, 2.0, 2.0]);
         for face in kernel.topo.live_faces() {
             let n = face_normal(&kernel, face.id);
-            assert!((n.length() - 1.0).abs() < 1e-12, "face {:?} normal length {}", face.id, n.length());
+            assert!(
+                (n.length() - 1.0).abs() < 1e-12,
+                "face {:?} normal length {}",
+                face.id,
+                n.length()
+            );
         }
     }
 
@@ -75,12 +82,17 @@ mod tests {
         let kernel = cuboid([2.0, 2.0, 2.0]);
         for face in kernel.topo.live_faces() {
             let n = face_normal(&kernel, face.id);
-            let verts = kernel.topo.loop_vertices(kernel.topo.face(face.id).outer_loop);
-            let centroid = verts.iter().fold(
-                crate::geometry::Vec3::ZERO,
-                |acc, &vid| acc + kernel.geom.vertex_position(vid),
-            ) / verts.len() as f64;
-            assert!(n.dot(centroid) > 0.0, "face {:?} normal not outward", face.id);
+            let verts = kernel
+                .topo
+                .loop_vertices(kernel.topo.face(face.id).outer_loop);
+            let centroid = verts.iter().fold(DVec3::ZERO, |acc, &vid| {
+                acc + kernel.geom.vertex_position(vid)
+            }) / verts.len() as f64;
+            assert!(
+                n.dot(centroid) > 0.0,
+                "face {:?} normal not outward",
+                face.id
+            );
         }
     }
 
@@ -99,7 +111,11 @@ mod tests {
         for (idx, _) in kernel.topo.halfedges().iter().enumerate() {
             let he_id = crate::topology::HalfEdgeId(idx);
             let d = halfedge_direction(&kernel, he_id);
-            assert!((d.length() - 1.0).abs() < 1e-12, "he {idx} direction length {}", d.length());
+            assert!(
+                (d.length() - 1.0).abs() < 1e-12,
+                "he {idx} direction length {}",
+                d.length()
+            );
         }
     }
 }
