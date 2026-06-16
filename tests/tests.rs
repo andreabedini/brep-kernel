@@ -684,4 +684,52 @@ mod boolean_tests {
             result.max_gap
         );
     }
+
+    #[test]
+    fn normalized_boolean_results_are_valid_and_idempotent() {
+        // Intersection and Subtract of two overlapping unit cubes are clean closed
+        // boxes. Verify the normalized result validates and that re-normalizing is a
+        // no-op (idempotence).
+        for op in [BoolOp::Intersection, BoolOp::Subtract] {
+            let a = cuboid([1.0, 1.0, 1.0]);
+            let b = shift_x(cuboid([1.0, 1.0, 1.0]), 0.5);
+            let tol = Tolerance::default();
+            let mut result = boolean(&a, &b, op, &tol).expect("boolean");
+
+            validate_kernel(&result.kernel, &tol)
+                .unwrap_or_else(|e| panic!("{op:?} result must be a valid closed solid: {e:?}"));
+            assert_eq!(
+                result.kernel.topo.live_faces().count(),
+                6,
+                "{op:?} of two offset unit cubes is a clean 6-face box"
+            );
+
+            // Idempotence: a second normalize changes nothing.
+            let second = result.kernel.normalize(&tol);
+            assert_eq!(second.faces_merged, 0, "{op:?}: no coplanar faces remain");
+            assert_eq!(
+                second.vertices_dissolved, 0,
+                "{op:?}: no collinear vertices remain"
+            );
+            assert_eq!(second.edges_collapsed, 0, "{op:?}: no short edges remain");
+        }
+    }
+
+    #[test]
+    fn union_is_not_yet_watertight() {
+        // CHARACTERIZATION TEST (documents a known, pre-existing Stage 5 limitation):
+        // the convex-union path does not yet stitch/deduplicate A and B fragments at
+        // the overlap seam, so the result is non-manifold (OpenEdge). normalize cannot
+        // repair it because the fragments share no topological edges. When the union
+        // boolean is fixed to produce a watertight result, this test should be updated
+        // to assert validity (and the clean 6-face box).
+        let a = cuboid([1.0, 1.0, 1.0]);
+        let b = shift_x(cuboid([1.0, 1.0, 1.0]), 0.5);
+        let tol = Tolerance::default();
+        let result = boolean(&a, &b, BoolOp::Union, &tol).expect("boolean union");
+        assert!(
+            validate_kernel(&result.kernel, &tol).is_err(),
+            "KNOWN LIMITATION: convex union is not yet watertight; update this test when fixed"
+        );
+    }
 }
