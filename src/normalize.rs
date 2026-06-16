@@ -21,9 +21,11 @@ impl Kernel {
     /// collapse edges shorter than `tol.edge_collapse`. Runs to a fixpoint.
     pub fn normalize(&mut self, tol: &Tolerance) -> NormalizationReport {
         let faces_merged = self.merge_coplanar_faces(tol);
+        let edges_collapsed = self.collapse_short_edges(tol);
         let vertices_dissolved = self.dissolve_collinear_vertices(tol);
         let mut report = NormalizationReport {
             faces_merged,
+            edges_collapsed,
             vertices_dissolved,
             ..Default::default()
         };
@@ -64,6 +66,43 @@ impl Kernel {
             }
         }
         merged
+    }
+
+    /// Collapse edges shorter than `tol.edge_collapse` by dissolving a valence-2
+    /// endpoint (which removes the short edge). Edges whose endpoints are both
+    /// higher-valence are left in place. Returns the count collapsed.
+    fn collapse_short_edges(&mut self, tol: &Tolerance) -> usize {
+        let mut collapsed = 0;
+        loop {
+            let short = self.topo.live_edges().find_map(|e| {
+                let [a, b] = e.vertices;
+                let len = (self.geom.vertex_position(a) - self.geom.vertex_position(b)).length();
+                if len < tol.edge_collapse {
+                    Some((a, b))
+                } else {
+                    None
+                }
+            });
+            let Some((a, b)) = short else { break };
+            let target = if self.topo.vertex_valence(a) == 2 {
+                Some(a)
+            } else if self.topo.vertex_valence(b) == 2 {
+                Some(b)
+            } else {
+                None
+            };
+            match target {
+                Some(v) => match self.topo.dissolve_vertex(v) {
+                    Ok(removed) => {
+                        self.fix_edge_geometry_after_dissolve(v, removed);
+                        collapsed += 1;
+                    }
+                    Err(_) => break, // would be degenerate; leave it
+                },
+                None => break, // no safe collapse available
+            }
+        }
+        collapsed
     }
 
     /// Dissolve every valence-2 vertex whose two edges are collinear, to a fixpoint.
@@ -167,6 +206,17 @@ mod tests {
     /// edge 8-9) and then dissolve the resulting valence-2 collinear vertices 8
     /// and 9, restoring a clean 6-face box.
     fn presplit_box_fixture() -> Kernel {
+        presplit_box_fixture_with_m0(DVec3::new(1.0, 0.0, 0.0))
+    }
+
+    /// Variant where the bottom-front split point (vertex 8) sits near corner 0
+    /// at (0.005, 0, 0), so edge 0-8 is short (length 0.005) but still collinear
+    /// on the bottom-front edge line — the fixture stays a valid closed manifold.
+    fn presplit_box_fixture_short_edge() -> Kernel {
+        presplit_box_fixture_with_m0(DVec3::new(0.005, 0.0, 0.0))
+    }
+
+    fn presplit_box_fixture_with_m0(m0: DVec3) -> Kernel {
         let mut k = Kernel::new();
         let shell = k.topo.add_shell();
 
@@ -180,7 +230,7 @@ mod tests {
             DVec3::new(2.0, 0.0, 1.0), // 5
             DVec3::new(2.0, 1.0, 1.0), // 6
             DVec3::new(0.0, 1.0, 1.0), // 7
-            DVec3::new(1.0, 0.0, 0.0), // 8 midpoint of bottom-front edge 0-1
+            m0,                        // 8 point on bottom-front edge 0-1
             DVec3::new(1.0, 0.0, 1.0), // 9 midpoint of top-front edge 4-5
         ];
         let v: Vec<_> = positions.iter().map(|_| k.topo.add_vertex()).collect();
@@ -283,5 +333,30 @@ mod tests {
             6,
             "normalization restores a clean 6-face box"
         );
+    }
+
+    #[test]
+    fn normalize_collapses_short_edge() {
+        // edge_collapse 0.01 so the 0.005-long edge 0-8 is "short"; vertex_merge
+        // tiny so the fixture's distinct vertices are never merged.
+        let tol = Tolerance {
+            vertex_merge: 1e-9,
+            edge_collapse: 0.01,
+            surface_distance: 1e-6,
+            coplanar_normal: 1e-6,
+        };
+        let mut k = presplit_box_fixture_short_edge();
+        validate_kernel(&k, &tol).expect("fixture is a valid closed solid");
+
+        let report = k.normalize(&tol);
+
+        assert!(report.faces_merged >= 1, "front halves merge (got {})", report.faces_merged);
+        assert!(
+            report.edges_collapsed >= 1,
+            "the 0.005-long edge should be collapsed (got {})",
+            report.edges_collapsed
+        );
+        validate_kernel(&k, &tol).expect("normalized result valid");
+        assert_eq!(k.topo.live_faces().count(), 6, "back to a clean box");
     }
 }
