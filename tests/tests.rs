@@ -165,8 +165,93 @@ fn cuboid_with_valence2_vertex() -> (kernel::Kernel, kernel::topology::VertexId)
     // on_face[5] is the half-edge whose start vertex turns both resulting faces
     // into quads (each ≥3 after dissolve).
     let to = on_face[5];
-    k.topo.mef(from, to).expect("mef splits the face");
+    let (new_edge, _new_face) = k.topo.mef(from, to).expect("mef splits the face");
+    // Guard against face-construction order drift: the fixture is only useful if
+    // it actually places `s` between two non-triangular loops, so dissolving it
+    // leaves both incident loops with >= 3 half-edges. Assert both faces created
+    // by the split are quads (outer-loop length >= 4); fail loudly otherwise.
+    let split_faces: Vec<_> = k
+        .topo
+        .faces()
+        .iter()
+        .filter(|f| {
+            k.topo
+                .loop_halfedges(f.outer_loop)
+                .iter()
+                .any(|&h| k.topo.halfedge(h).edge == new_edge)
+        })
+        .map(|f| k.topo.loop_halfedges(f.outer_loop).len())
+        .collect();
+    assert_eq!(
+        split_faces.len(),
+        2,
+        "mef should split into exactly two faces sharing the new edge"
+    );
+    for len in split_faces {
+        assert!(
+            len >= 4,
+            "fixture must yield non-triangular faces (got loop length {len}); \
+             face construction order may have changed"
+        );
+    }
     (k, s)
+}
+
+/// Builds a valid closed manifold (a cuboid) carrying a valence-2 vertex `s`
+/// that sits on a **triangle**: `mef` is told to close the new edge across only
+/// two loop steps from the spike, so one resulting face is a 3-gon containing
+/// `s`. Dissolving `s` would turn that triangle into a 2-gon and must be
+/// rejected by the degenerate-loop guard.
+fn cuboid_with_valence2_vertex_on_triangle() -> (kernel::Kernel, kernel::topology::VertexId) {
+    use kernel::geometry::shapes::cuboid;
+    use kernel::topology::HalfEdgeId;
+    let mut k = cuboid([2.0, 2.0, 2.0]);
+    let face = k.topo.faces()[0].clone();
+    let after = k.topo.loop_halfedges(face.outer_loop)[0];
+    let (s, _e) = k.topo.mev(after).unwrap();
+    let on_face: Vec<HalfEdgeId> = k.topo.loop_halfedges(face.outer_loop);
+    // `from` is the outgoing half-edge from the spike vertex `s`.
+    let from_idx = on_face
+        .iter()
+        .position(|&h| k.topo.halfedge(h).start == s)
+        .expect("a half-edge starting at the spike vertex");
+    let from = on_face[from_idx];
+    // Close the new edge two steps further along the loop so the split loop is
+    // exactly `s -> .. -> .. -> s` (3 half-edges): a triangle containing `s`.
+    let to = on_face[(from_idx + 2) % on_face.len()];
+    let (new_edge, _f) = k.topo.mef(from, to).expect("mef splits the face");
+    // Confirm the fixture actually produced a triangle incident to `s`.
+    let has_triangle = k.topo.faces().iter().any(|f| {
+        let hes = k.topo.loop_halfedges(f.outer_loop);
+        hes.iter().any(|&h| k.topo.halfedge(h).edge == new_edge)
+            && hes.len() == 3
+            && hes.iter().any(|&h| k.topo.halfedge(h).start == s)
+    });
+    assert!(
+        has_triangle,
+        "fixture must place the spike vertex on a triangle"
+    );
+    assert_eq!(k.topo.vertex_valence(s), 2, "spike vertex must be valence-2");
+    (k, s)
+}
+
+#[test]
+fn dissolve_vertex_rejects_degenerate_triangle() {
+    let (mut k, s) = cuboid_with_valence2_vertex_on_triangle();
+    validate_topology(&k.topo).expect("fixture valid before dissolve");
+    assert_eq!(k.topo.vertex_valence(s), 2, "s must be valence-2");
+
+    let result = k.topo.dissolve_vertex(s);
+    assert!(
+        result.is_err(),
+        "dissolving a valence-2 vertex on a triangle must error (would create a 2-gon)"
+    );
+    // Error path must not mutate: vertex still live, topology still valid.
+    assert!(
+        !k.topo.is_dead_vertex(s),
+        "vertex must survive the rejected dissolve"
+    );
+    validate_topology(&k.topo).expect("topology must remain valid after rejected dissolve");
 }
 
 #[test]

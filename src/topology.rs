@@ -792,6 +792,21 @@ impl Topology {
 
         let u = self.halfedges[a.0].start; // far end on the kept side
         let w = self.halfedges[b.0].end; // far end on the dropped side
+
+        // Degenerate-loop pre-check (BEFORE any mutation): the forward loop
+        // (containing a/b) loses b, and the opposite loop (containing ta/tb)
+        // loses tb. A loop must keep >= 3 half-edges, so each incident loop
+        // must currently have >= 4. Reject otherwise; mutating here would turn
+        // a triangle into a 2-gon and leave invalid topology (the trailing
+        // debug-only validate_topology is compiled out in release builds).
+        let fwd_loop = self.halfedges[a.0].loop_id;
+        let opp_loop = self.halfedges[ta.0].loop_id;
+        if self.loop_halfedges(fwd_loop).len() < 4 || self.loop_halfedges(opp_loop).len() < 4 {
+            return Err(KernelError::InvalidInput(
+                "dissolve_vertex: would create a degenerate loop (fewer than 3 edges)".to_string(),
+            ));
+        }
+
         let b_next = self.halfedges[b.0].next;
         let tb_prev = self.halfedges[tb.0].prev;
 
@@ -822,12 +837,10 @@ impl Topology {
             }
         }
 
-        // Keep surviving endpoints pointing at a live half-edge: u and w may have
-        // referenced an absorbed half-edge (b from u? no — b starts at v; but w's
-        // incident may have been tb, and u's may have been b). Repoint defensively.
-        if self.vertices[u.0].incident_halfedge == Some(b) {
-            self.vertices[u.0].incident_halfedge = Some(a);
-        }
+        // Keep surviving endpoints pointing at a live half-edge. Only w can be
+        // affected: incident_halfedge always references a half-edge starting at
+        // its vertex, and the only absorbed outgoing half-edges start at v (b)
+        // and at w (tb). u's incident half-edge starts at u and is untouched.
         if self.vertices[w.0].incident_halfedge == Some(tb) {
             self.vertices[w.0].incident_halfedge = Some(ta);
         }
