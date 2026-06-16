@@ -34,6 +34,7 @@ pub(crate) struct ViewerApp {
     pub(crate) show_edges: bool,
     pub(crate) show_normals: bool,
     pub(crate) show_winding: bool,
+    pub(crate) show_halfedges: bool,
     pub(crate) selection: Option<Selection>,
     pub(crate) renderer: Arc<Mutex<ViewportRenderer>>,
 }
@@ -67,6 +68,7 @@ impl ViewerApp {
             show_edges: true,
             show_normals: false,
             show_winding: false,
+            show_halfedges: false,
             selection: None,
             renderer,
         }
@@ -126,6 +128,7 @@ impl eframe::App for ViewerApp {
                 ui.checkbox(&mut self.show_edges, "edges");
                 ui.checkbox(&mut self.show_normals, "face normals");
                 ui.checkbox(&mut self.show_winding, "loop winding (selected face)");
+                ui.checkbox(&mut self.show_halfedges, "half-edge arrows (twin pair on selected edge)");
                 ui.add(
                     egui::Slider::new(&mut self.yaw, -std::f32::consts::PI..=std::f32::consts::PI)
                         .text("yaw"),
@@ -222,6 +225,13 @@ fn draw_arrow(painter: &egui::Painter, from: Pos2, to: Pos2, color: Color32, wid
     let right = Vec2::new(back.x * C + back.y * S, -back.x * S + back.y * C);
     painter.line_segment([to, to + left * head_len], stroke);
     painter.line_segment([to, to + right * head_len], stroke);
+}
+
+/// A stable, well-spread colour per loop id, using the golden-ratio hue step so
+/// adjacent loop ids get visually distinct hues.
+fn loop_color(loop_id: kernel::topology::LoopId) -> Color32 {
+    let hue = (loop_id.0 as f32 * 0.618_034) % 1.0;
+    eframe::egui::ecolor::Hsva::new(hue, 0.65, 0.85, 1.0).into()
 }
 
 #[derive(Clone, Copy)]
@@ -354,7 +364,7 @@ impl ViewerApp {
     /// the wgpu viewport. Painted with `egui::Painter`, never wgpu — these are
     /// diagnostic and must not touch the render pipelines.
     pub(crate) fn paint_overlays(&self, painter: &egui::Painter, rect: Rect) {
-        if !self.show_normals && !self.show_winding {
+        if !self.show_normals && !self.show_winding && !self.show_halfedges {
             return;
         }
         let aspect = if rect.height() > 0.0 {
@@ -370,6 +380,82 @@ impl ViewerApp {
         }
         if self.show_winding {
             self.paint_loop_winding(painter, &project);
+        }
+        if self.show_halfedges {
+            self.paint_halfedge_arrows(painter, &project);
+        }
+    }
+
+    /// Every (live) half-edge drawn as a short directed arrow inset toward its
+    /// loop centroid, coloured by loop membership — so the loop structure of the
+    /// whole model is visible at once. When an edge is selected, its two
+    /// half-edges (the twin pair) are redrawn thicker in contrasting colours,
+    /// making the twin relationship and the opposing directions concrete.
+    fn paint_halfedge_arrows(
+        &self,
+        painter: &egui::Painter,
+        project: &impl Fn(DVec3) -> ProjectedVertex,
+    ) {
+        for face in self.kernel.topo.live_faces() {
+            let loops = std::iter::once(face.outer_loop).chain(face.inner_loops.iter().copied());
+            for loop_id in loops {
+                let color = loop_color(loop_id);
+                for halfedge_id in self.kernel.topo.loop_halfedges(loop_id) {
+                    self.draw_halfedge(painter, project, halfedge_id, color, 1.5);
+                }
+            }
+        }
+
+        // Twin-pair emphasis: the selected edge owns exactly two half-edges
+        // pointing in opposite directions. Draw them in contrasting colours.
+        if let Some(Selection::Edge(edge_id)) = self.selection {
+            let [first, second] = self.kernel.topo.edge(edge_id).halfedges;
+            self.draw_halfedge(painter, project, first, Color32::from_rgb(0, 185, 200), 3.0);
+            self.draw_halfedge(painter, project, second, Color32::from_rgb(240, 140, 30), 3.0);
+        }
+    }
+
+    /// Draw one half-edge as a short directed stub centred on its edge midpoint,
+    /// pointing toward its end vertex (the next vertex in the loop) and offset
+    /// sideways toward its loop centroid. The sideways offset puts the two twins
+    /// of an edge on opposite sides, so they read as two short antiparallel
+    /// arrows straddling the edge — distinct from the full-length loop-winding
+    /// arrows.
+    fn draw_halfedge(
+        &self,
+        painter: &egui::Painter,
+        project: &impl Fn(DVec3) -> ProjectedVertex,
+        halfedge_id: kernel::topology::HalfEdgeId,
+        color: Color32,
+        width: f32,
+    ) {
+        // Fractions of edge length: stub half-length and sideways offset.
+        const HALF_LEN: f64 = 0.18;
+        const OFFSET: f64 = 0.02;
+        let halfedge = self.kernel.topo.halfedge(halfedge_id);
+        let Some(centroid) = self.loop_centroid(halfedge.loop_id) else {
+            return;
+        };
+        let start = self.kernel.geom.vertex_position(halfedge.start);
+        let end = self.kernel.geom.vertex_position(halfedge.end);
+        let edge = end - start;
+        let len = edge.length();
+        let dir = edge.normalize_or_zero();
+        if dir == DVec3::ZERO {
+            return;
+        }
+        let midpoint = (start + end) * 0.5;
+        // Component of (centroid - midpoint) perpendicular to the edge: the
+        // sideways direction into this half-edge's loop.
+        let to_centroid = centroid - midpoint;
+        let side = (to_centroid - dir * to_centroid.dot(dir)).normalize_or_zero();
+        let base = midpoint + side * (len * OFFSET);
+        let from = base - dir * (len * HALF_LEN);
+        let to = base + dir * (len * HALF_LEN);
+        let a = project(from);
+        let b = project(to);
+        if a.visible && b.visible {
+            draw_arrow(painter, a.pos, b.pos, color, width);
         }
     }
 
