@@ -170,10 +170,6 @@ impl eframe::App for ViewerApp {
                 ui.label(format!("halfedges: {}", self.kernel.topo.halfedges().len()));
                 ui.label(format!("faces: {}", self.kernel.topo.faces().len()));
                 ui.label(format!("shells: {}", self.kernel.topo.shells().len()));
-                ui.label(format!(
-                    "Euler V-E+F: {}",
-                    self.kernel.topo.euler_characteristic()
-                ));
                 ui.separator();
                 match &self.validation {
                     Ok(()) => {
@@ -188,8 +184,37 @@ impl eframe::App for ViewerApp {
                 let dev = self.metrics.max_face_deviation;
                 let gap_ratio = if tol > 0.0 { gap / tol } else { 0.0 };
                 let dev_ratio = if tol > 0.0 { dev / tol } else { 0.0 };
-                ui.label(format!("max edge gap:  {gap:.2e}  ({gap_ratio:.1}× tol)"));
-                ui.label(format!("max face dev:  {dev:.2e}  ({dev_ratio:.1}× tol)"));
+                egui::Grid::new("validation_metrics")
+                    .num_columns(3)
+                    .striped(true)
+                    .spacing([12.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.strong("metric");
+                        ui.strong("observed");
+                        ui.strong("bound");
+                        ui.end_row();
+
+                        ui.label("max edge gap");
+                        ui.colored_label(
+                            ratio_text_color(gap_ratio),
+                            format!("{gap:.2e} ({gap_ratio:.2}×)"),
+                        );
+                        ui.label(format!("{tol:.0e}"));
+                        ui.end_row();
+
+                        ui.label("max face dev");
+                        ui.colored_label(
+                            ratio_text_color(dev_ratio),
+                            format!("{dev:.2e} ({dev_ratio:.2}×)"),
+                        );
+                        ui.label(format!("{tol:.0e}"));
+                        ui.end_row();
+
+                        ui.label("Euler V-E+F");
+                        ui.label(format!("{}", self.kernel.topo.euler_characteristic()));
+                        ui.label("—");
+                        ui.end_row();
+                    });
                 ui.separator();
                 ui.checkbox(&mut self.show_faces, "faces");
                 ui.checkbox(&mut self.show_edges, "edges");
@@ -312,6 +337,18 @@ fn health_color(ratio: f64) -> [f32; 4] {
         [0.95, 0.65, 0.15, 0.55]
     } else {
         [0.20, 0.45, 0.80, 0.45]
+    }
+}
+
+/// Inspector text colour for a gap/deviation-to-tolerance ratio: green when
+/// comfortably within tolerance, amber as it approaches, red at/over the bound.
+fn ratio_text_color(ratio: f64) -> Color32 {
+    if ratio >= 0.9 {
+        Color32::from_rgb(200, 45, 40)
+    } else if ratio >= 0.5 {
+        Color32::from_rgb(190, 130, 20)
+    } else {
+        Color32::from_rgb(45, 140, 75)
     }
 }
 
