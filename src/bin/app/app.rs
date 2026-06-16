@@ -8,8 +8,10 @@ use super::make_mvp;
 use super::point_in_triangle;
 use super::project_to_screen;
 
-use eframe::egui::{Color32, Pos2, Rect, Sense, Shape, Stroke};
+use eframe::egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 use eframe::egui_wgpu;
+
+use glam::DVec3;
 
 use kernel::Kernel;
 use kernel::geometry::shapes::{cuboid, square_lamina};
@@ -30,6 +32,8 @@ pub(crate) struct ViewerApp {
     pub(crate) zoom: f32,
     pub(crate) show_faces: bool,
     pub(crate) show_edges: bool,
+    pub(crate) show_normals: bool,
+    pub(crate) show_winding: bool,
     pub(crate) selection: Option<Selection>,
     pub(crate) renderer: Arc<Mutex<ViewportRenderer>>,
 }
@@ -61,6 +65,8 @@ impl ViewerApp {
             zoom: 3.2,
             show_faces: true,
             show_edges: true,
+            show_normals: false,
+            show_winding: false,
             selection: None,
             renderer,
         }
@@ -118,6 +124,8 @@ impl eframe::App for ViewerApp {
                 ui.separator();
                 ui.checkbox(&mut self.show_faces, "faces");
                 ui.checkbox(&mut self.show_edges, "edges");
+                ui.checkbox(&mut self.show_normals, "face normals");
+                ui.checkbox(&mut self.show_winding, "loop winding (selected face)");
                 ui.add(
                     egui::Slider::new(&mut self.yaw, -std::f32::consts::PI..=std::f32::consts::PI)
                         .text("yaw"),
@@ -188,8 +196,32 @@ impl eframe::App for ViewerApp {
                 },
             ));
             self.paint_selection(ui.painter(), rect);
+            self.paint_overlays(ui.painter(), rect);
         });
     }
+}
+
+/// Draw a directed arrow in screen space: a straight shaft plus a two-segment
+/// arrowhead fanning back from the tip at ±30°.
+fn draw_arrow(painter: &egui::Painter, from: Pos2, to: Pos2, color: Color32, width: f32) {
+    let stroke = Stroke::new(width, color);
+    painter.line_segment([from, to], stroke);
+
+    let dir = to - from;
+    let len = dir.length();
+    if len < 1.0 {
+        return; // too short to carry a legible head
+    }
+    let dir = dir / len;
+    let head_len = (len * 0.35).min(9.0);
+    // Fan two segments back from the tip: rotate the reversed direction by ±30°.
+    let back = -dir;
+    const C: f32 = 0.866_025_4; // cos 30°
+    const S: f32 = 0.5; // sin 30°
+    let left = Vec2::new(back.x * C - back.y * S, back.x * S + back.y * C);
+    let right = Vec2::new(back.x * C + back.y * S, -back.x * S + back.y * C);
+    painter.line_segment([to, to + left * head_len], stroke);
+    painter.line_segment([to, to + right * head_len], stroke);
 }
 
 #[derive(Clone, Copy)]
@@ -316,6 +348,113 @@ impl ViewerApp {
                 }
             }
         }
+    }
+
+    /// Draw painter-based debug overlays (face normals, loop winding) on top of
+    /// the wgpu viewport. Painted with `egui::Painter`, never wgpu — these are
+    /// diagnostic and must not touch the render pipelines.
+    pub(crate) fn paint_overlays(&self, painter: &egui::Painter, rect: Rect) {
+        if !self.show_normals && !self.show_winding {
+            return;
+        }
+        let aspect = if rect.height() > 0.0 {
+            (rect.width() / rect.height()).max(0.1)
+        } else {
+            1.0
+        };
+        let mvp = make_mvp(self.yaw, self.pitch, self.zoom, aspect);
+        let project = |point: DVec3| project_to_screen(point, mvp, rect);
+
+        if self.show_normals {
+            self.paint_face_normals(painter, &project);
+        }
+        if self.show_winding {
+            self.paint_loop_winding(painter, &project);
+        }
+    }
+
+    /// A short arrow from each face centroid along its outward normal. Critical
+    /// for diagnosing orientation bugs: a normal pointing inward is immediately
+    /// visible.
+    fn paint_face_normals(
+        &self,
+        painter: &egui::Painter,
+        project: &impl Fn(DVec3) -> ProjectedVertex,
+    ) {
+        const NORMAL_LENGTH: f64 = 0.35;
+        let color = Color32::from_rgb(225, 70, 160);
+        for face in self.kernel.topo.faces() {
+            let Some(centroid) = self.loop_centroid(face.outer_loop) else {
+                continue;
+            };
+            let normal = self.kernel.geom.face_plane(face.id).normal;
+            let tip = centroid + normal * NORMAL_LENGTH;
+            let base = project(centroid);
+            let head = project(tip);
+            if base.visible && head.visible {
+                draw_arrow(painter, base.pos, head.pos, color, 2.0);
+            }
+        }
+    }
+
+    /// For the selected face, draw its outer loop as blue directed arrows and any
+    /// inner loops (holes) as red ones. Arrow direction shows the loop winding;
+    /// arrows are inset slightly toward the centroid so they sit just inside the
+    /// edges rather than overlapping them.
+    fn paint_loop_winding(
+        &self,
+        painter: &egui::Painter,
+        project: &impl Fn(DVec3) -> ProjectedVertex,
+    ) {
+        let Some(Selection::Face(face_id)) = self.selection else {
+            return;
+        };
+        let face = self.kernel.topo.face(face_id);
+        let outer = Color32::from_rgb(40, 110, 220);
+        let inner = Color32::from_rgb(220, 60, 55);
+        self.paint_loop_arrows(painter, project, face.outer_loop, outer);
+        for &inner_loop in &face.inner_loops {
+            self.paint_loop_arrows(painter, project, inner_loop, inner);
+        }
+    }
+
+    fn paint_loop_arrows(
+        &self,
+        painter: &egui::Painter,
+        project: &impl Fn(DVec3) -> ProjectedVertex,
+        loop_id: kernel::topology::LoopId,
+        color: Color32,
+    ) {
+        const INSET: f64 = 0.12;
+        let Some(centroid) = self.loop_centroid(loop_id) else {
+            return;
+        };
+        for halfedge_id in self.kernel.topo.loop_halfedges(loop_id) {
+            let halfedge = self.kernel.topo.halfedge(halfedge_id);
+            let start = self.kernel.geom.vertex_position(halfedge.start);
+            let end = self.kernel.geom.vertex_position(halfedge.end);
+            let from = start + (centroid - start) * INSET;
+            let to = end + (centroid - end) * INSET;
+            let a = project(from);
+            let b = project(to);
+            if a.visible && b.visible {
+                draw_arrow(painter, a.pos, b.pos, color, 2.0);
+            }
+        }
+    }
+
+    /// Average of the loop's vertex positions (using each half-edge's start
+    /// vertex). Returns `None` for an empty loop.
+    fn loop_centroid(&self, loop_id: kernel::topology::LoopId) -> Option<DVec3> {
+        let halfedges = self.kernel.topo.loop_halfedges(loop_id);
+        if halfedges.is_empty() {
+            return None;
+        }
+        let sum: DVec3 = halfedges
+            .iter()
+            .map(|&he| self.kernel.geom.vertex_position(self.kernel.topo.halfedge(he).start))
+            .sum();
+        Some(sum / halfedges.len() as f64)
     }
 
     pub(crate) fn projected_vertices(&self, rect: Rect) -> Vec<ProjectedVertex> {
