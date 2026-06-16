@@ -44,6 +44,8 @@ pub struct BooleanResult {
     pub max_gap: f64,
     /// Max |vertex_position - face_plane| deviation for result faces.
     pub max_face_deviation: f64,
+    /// Report from `Kernel::normalize` run after the boolean operation.
+    pub normalization: crate::normalize::NormalizationReport,
 }
 
 /// Sutherland-Hodgman: clip `polygon` to the half-space where
@@ -376,6 +378,7 @@ pub fn apply_boolean_plan(plan: &BooleanPlan, tol: &Tolerance) -> BooleanResult 
         face_origins,
         max_gap,
         max_face_deviation,
+        normalization: crate::normalize::NormalizationReport::default(),
     }
 }
 
@@ -392,7 +395,12 @@ pub fn boolean(
             "boolean produced an empty result — bodies may not overlap (for intersection/subtract) or a body is degenerate".to_string(),
         ));
     }
-    Ok(apply_boolean_plan(&plan, tol))
+    let mut result = apply_boolean_plan(&plan, tol);
+    let report = result.kernel.normalize(tol);
+    result.max_gap = report.max_gap;
+    result.max_face_deviation = report.max_face_deviation;
+    result.normalization = report;
+    Ok(result)
 }
 
 #[cfg(test)]

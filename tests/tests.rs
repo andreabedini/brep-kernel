@@ -584,7 +584,7 @@ mod boolean_tests {
         algorithms::boolean::{BoolOp, boolean},
         geometry::shapes::cuboid,
         tolerance::Tolerance,
-        validate::validate_topology,
+        validate::{validate_kernel, validate_topology},
     };
 
     fn shift_x(k: kernel::Kernel, dx: f64) -> kernel::Kernel {
@@ -606,6 +606,7 @@ mod boolean_tests {
         let result = boolean(&a, &b, BoolOp::Intersection, &tol).expect("boolean must succeed");
 
         validate_topology(&result.kernel.topo).expect("result topology must be valid");
+        validate_kernel(&result.kernel, &tol).expect("normalized boolean result is valid");
 
         let face_count = result.kernel.topo.live_faces().count();
         assert!(
