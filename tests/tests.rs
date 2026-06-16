@@ -142,6 +142,76 @@ fn mef_kef_roundtrip() {
     validate_topology(&kernel.topo).expect("kef should restore a valid cuboid");
 }
 
+/// Builds a valid closed manifold (a cuboid) carrying one valence-2 vertex `s`.
+///
+/// `validate_topology` rejects open laminae (the single-face fixture has
+/// unassigned twin half-edges and χ=1≠2), so we need a closed solid. We split a
+/// cuboid quad with `mev` (grows a spike vertex `s`) then `mef` (connects it back
+/// across the face). The result places `s` between two quad faces, so it has
+/// exactly two incident edges and dissolving it leaves two valid triangles.
+fn cuboid_with_valence2_vertex() -> (kernel::Kernel, kernel::topology::VertexId) {
+    use kernel::geometry::shapes::cuboid;
+    use kernel::topology::HalfEdgeId;
+    let mut k = cuboid([2.0, 2.0, 2.0]);
+    let face = k.topo.faces()[0].clone();
+    let after = k.topo.loop_halfedges(face.outer_loop)[0];
+    let (s, _e) = k.topo.mev(after).unwrap();
+    let on_face: Vec<HalfEdgeId> = k.topo.loop_halfedges(face.outer_loop);
+    let from = on_face
+        .iter()
+        .copied()
+        .find(|&h| k.topo.halfedge(h).start == s)
+        .expect("a half-edge starting at the spike vertex");
+    // on_face[5] is the half-edge whose start vertex turns both resulting faces
+    // into quads (each ≥3 after dissolve).
+    let to = on_face[5];
+    k.topo.mef(from, to).expect("mef splits the face");
+    (k, s)
+}
+
+#[test]
+fn dissolve_vertex_merges_collinear_edges() {
+    let (mut k, s) = cuboid_with_valence2_vertex();
+    validate_topology(&k.topo).expect("setup valid");
+    assert_eq!(k.topo.vertex_valence(s), 2, "s must be valence-2");
+    let chi_before = k.topo.euler_characteristic();
+
+    let removed_edge = k
+        .topo
+        .dissolve_vertex(s)
+        .expect("dissolve valence-2 vertex");
+
+    assert!(k.topo.is_dead_vertex(s), "s should be dead");
+    assert!(
+        k.topo.is_dead_edge(removed_edge),
+        "merged edge should be dead"
+    );
+    // dissolve is ΔV=-1, ΔE=-1, ΔF=0 → Euler characteristic is invariant.
+    assert_eq!(
+        k.topo.euler_characteristic(),
+        chi_before,
+        "dissolve preserves V-E+F"
+    );
+    validate_topology(&k.topo).expect("topology valid after dissolve");
+}
+
+#[test]
+fn dissolve_vertex_rejects_non_valence2() {
+    let mut topo = Topology::new();
+    let shell = topo.add_shell();
+    let v0 = topo.add_vertex();
+    let v1 = topo.add_vertex();
+    let v2 = topo.add_vertex();
+    let v3 = topo.add_vertex();
+    topo.add_face(shell, &[v0, v1, v2, v3]);
+    // A fresh, unreferenced vertex has valence 0, so dissolve_vertex must reject it.
+    let lone = topo.add_vertex();
+    assert!(
+        topo.dissolve_vertex(lone).is_err(),
+        "valence-0 vertex must error"
+    );
+}
+
 /// kemr splits a face's loop into outer + inner; mekr is its inverse.
 #[test]
 fn kemr_mekr_roundtrip() {

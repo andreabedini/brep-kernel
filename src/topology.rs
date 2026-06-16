@@ -740,6 +740,107 @@ impl Topology {
         Ok(edge_id)
     }
 
+    /// Number of live outgoing half-edges from `v` (its edge valence in a manifold).
+    pub fn vertex_valence(&self, v: VertexId) -> usize {
+        if self.dead_vertices.contains(&v) {
+            return 0;
+        }
+        self.halfedges
+            .iter()
+            .filter(|he| he.start == v && !self.dead_edges.contains(&he.edge))
+            .count()
+    }
+
+    /// **dissolve_vertex** — merge the two edges meeting at a valence-2 vertex
+    /// into a single edge, deleting the vertex.
+    ///
+    /// ΔV = -1, ΔE = -1, ΔF = 0. Errors unless `v` has exactly two incident edges.
+    /// The caller is responsible for the geometric collinearity check; this operator
+    /// only enforces the topological precondition.
+    ///
+    /// Returns the [`EdgeId`] that was retired.
+    pub fn dissolve_vertex(&mut self, v: VertexId) -> Result<EdgeId, KernelError> {
+        if self.vertex_valence(v) != 2 {
+            return Err(KernelError::InvalidInput(
+                "dissolve_vertex: vertex must have exactly two incident edges".to_string(),
+            ));
+        }
+
+        // Naming (a manifold valence-2 vertex has exactly four half-edges):
+        //   b  = an outgoing half-edge from v   (b.start == v, b.end == w)
+        //   a  = b.prev                          (a.end == v,   a.start == u)  same loop as b
+        //   ta = twin(a)  (ta.start == v, ta.end == u)   on the opposite loop
+        //   tb = twin(b)  (tb.start == w, tb.end == v)   on the opposite loop
+        // We KEEP edge e_a = edge(a) and stretch it to span u..w; we RETIRE
+        // edge e_b = edge(b) and vertex v.
+        let b = (0..self.halfedges.len())
+            .map(HalfEdgeId)
+            .find(|&h| {
+                self.halfedges[h.0].start == v && !self.dead_edges.contains(&self.halfedges[h.0].edge)
+            })
+            .expect("valence-2 vertex has an outgoing half-edge");
+        let a = self.halfedges[b.0].prev;
+        let ta = self.halfedges[a.0].twin;
+        let tb = self.halfedges[b.0].twin;
+
+        debug_assert_eq!(self.halfedges[a.0].end, v, "a must end at the dissolved vertex");
+        debug_assert_eq!(self.halfedges[b.0].start, v, "b must start at the dissolved vertex");
+
+        let e_a = self.halfedges[a.0].edge;
+        let e_b = self.halfedges[b.0].edge;
+        debug_assert_ne!(e_a, e_b, "the two incident edges must be distinct");
+
+        let u = self.halfedges[a.0].start; // far end on the kept side
+        let w = self.halfedges[b.0].end; // far end on the dropped side
+        let b_next = self.halfedges[b.0].next;
+        let tb_prev = self.halfedges[tb.0].prev;
+
+        // Forward loop: a now goes u -> w, skipping v (was a -> b -> b_next).
+        self.halfedges[a.0].end = w;
+        self.halfedges[a.0].next = b_next;
+        self.halfedges[b_next.0].prev = a;
+
+        // Opposite loop: ta now goes w -> u (was tb -> ta), so ta.start = w.
+        self.halfedges[ta.0].start = w;
+        self.halfedges[ta.0].prev = tb_prev;
+        self.halfedges[tb_prev.0].next = ta;
+
+        // The surviving edge now connects u and w.
+        self.edges[e_a.0].vertices = [u, w];
+
+        // edge_lookup: drop every entry that referenced v; add the merged span.
+        self.edge_lookup.retain(|&(p, q), _| p != v && q != v);
+        self.edge_lookup.insert((u, w), e_a);
+        self.edge_lookup.insert((w, u), e_a);
+
+        // Repoint any loop that started at an absorbed half-edge (b or tb).
+        for lp in self.loops.iter_mut() {
+            if lp.first_halfedge == b {
+                lp.first_halfedge = a;
+            } else if lp.first_halfedge == tb {
+                lp.first_halfedge = ta;
+            }
+        }
+
+        // Keep surviving endpoints pointing at a live half-edge: u and w may have
+        // referenced an absorbed half-edge (b from u? no — b starts at v; but w's
+        // incident may have been tb, and u's may have been b). Repoint defensively.
+        if self.vertices[u.0].incident_halfedge == Some(b) {
+            self.vertices[u.0].incident_halfedge = Some(a);
+        }
+        if self.vertices[w.0].incident_halfedge == Some(tb) {
+            self.vertices[w.0].incident_halfedge = Some(ta);
+        }
+
+        self.dead_edges.insert(e_b);
+        self.dead_vertices.insert(v);
+
+        #[cfg(debug_assertions)]
+        crate::validate::validate_topology(self).expect("dissolve_vertex broke topology");
+
+        Ok(e_b)
+    }
+
     fn upsert_directed_edge(
         &mut self,
         start: VertexId,
