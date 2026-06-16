@@ -28,7 +28,7 @@ Keep **topology**, **geometry**, **algorithms**, and **tolerance policy** in sep
 
 ### Mutation discipline
 
-Every topology mutation goes through a named operator (`mev`, `mef`, `kev`, `kef`, `kemr`, `mekr`). Direct patching of halfedge fields is forbidden outside of the `Topology` impl in `topology.rs`. Operators preserve invariants; after every operator in debug builds `validate_topology()` is asserted.
+Every topology mutation goes through a named operator (`mev`, `mef`, `kev`, `kef`, `kemr`, `mekr`, `dissolve_vertex`). Direct patching of halfedge fields is forbidden outside of the `Topology` impl in `topology.rs`. Operators preserve invariants; after every operator in debug builds `validate_topology()` is asserted.
 
 ### Current module layout
 
@@ -36,12 +36,16 @@ Every topology mutation goes through a named operator (`mev`, `mef`, `kev`, `kef
 src/
   lib.rs              # Kernel { topo: Topology, geom: GeometryStore }; module re-exports
   topology.rs         # Topology, all entity types (Vertex/Edge/HalfEdge/Loop/Face/Shell),
-                      # ID newtypes, Euler operators (mev/mef/kev/kef/kemr/mekr)
+                      # ID newtypes, Euler operators (mev/mef/kev/kef/kemr/mekr/dissolve_vertex)
+  normalize.rs        # Kernel::normalize + NormalizationReport: merge coplanar faces,
+                      # collapse short edges, dissolve collinear vertices
+  algorithms/
+    boolean.rs        # convex boolean (union/intersection/subtract) + BooleanResult
   geometry/
-    mod.rs            # Plane, Vec3 (euclid::default::Vector3D<f64>); re-exports
+    mod.rs            # Plane, Vec3 (glam::DVec3); re-exports
     shapes.rs         # cuboid() and square_lamina() constructors
     store.rs          # GeometryStore: vertex_positions/face_planes/edge_gaps as parallel Vecs
-  tolerance.rs        # Tolerance { vertex_merge, edge_collapse, surface_distance }
+  tolerance.rs        # Tolerance { vertex_merge, edge_collapse, surface_distance, coplanar_normal }
   validate.rs         # validate_topology(), validate_geometry_attachment(), validate_kernel()
   mesh.rs             # DisplayMesh — fan-triangulated GPU representation
   bin/
@@ -90,6 +94,7 @@ struct Tolerance {
     vertex_merge:    f64,  // max distance to merge two vertices
     edge_collapse:   f64,  // max edge length to collapse
     surface_distance: f64, // max boundary-to-surface deviation
+    coplanar_normal: f64,  // max (1 - n1·n2) for two faces to count as coplanar
 }
 ```
 
@@ -101,7 +106,7 @@ Pass it explicitly to algorithms: `intersect_faces(a, b, &tol)`, `kernel.heal(&t
 
 ### What is intentionally missing
 
-Boolean operations, non-planar geometry (curves and surfaces beyond planes), p-curves, NURBS, and healing are not yet implemented — the codebase is a scaffold for building these in the staged plan.
+Convex boolean operations (union/intersection/subtract) and output normalization (`Kernel::normalize`) are implemented (Stage 5). Still missing: a watertight `union` (the convex union is not yet stitched at the seam — see PLAN.md §5c), general non-convex booleans, non-planar geometry beyond planes (curves/surfaces are scaffolded but algorithms assume planes), p-curves, NURBS, and general healing — the codebase grows these through the staged plan.
 
 ## Roadmap
 

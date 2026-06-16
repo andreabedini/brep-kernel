@@ -408,20 +408,51 @@ struct BooleanPlan {
 
 Apply the plan using Euler operators only. No direct field writes.
 
-### 5c. Output normalization
+### 5c. Output normalization — **implemented**
 
-- Merge coplanar face pairs (within angular and distance tolerances) with `kef`.
-- Mark edges whose `gap > tol.edge_collapse` as degenerate rather than silently deleting them.
-- Re-validate; report the tolerance distribution of the output model.
+Implemented as `Kernel::normalize(&mut self, &Tolerance) -> NormalizationReport`
+(`src/normalize.rs`), run automatically by `boolean()` after `apply_boolean_plan`.
+Three passes, each to a fixpoint:
+
+- **Merge coplanar faces** — adjacent faces whose normals agree within
+  `tol.coplanar_normal` and offsets within `tol.surface_distance` are merged with
+  `kef`.
+- **Collapse short edges** — edges shorter than `tol.edge_collapse` are removed by
+  dissolving a valence-2 endpoint.
+- **Dissolve collinear vertices** — valence-2 through-vertices on straight
+  boundaries are removed with the `dissolve_vertex` operator (the inverse of an
+  edge split), which merges the two collinear edges into one.
+
+The result's residual tolerance distribution (`max_gap`, `max_face_deviation`) is
+recomputed and returned in the report, embedded in `BooleanResult.normalization`.
 
 ```rust
 struct BooleanResult {
-    kernel:            Kernel,
-    face_origins:      HashMap<FaceId, FaceOrigin>,
-    max_gap:           f64,
+    kernel:             Kernel,
+    face_origins:       HashMap<FaceId, FaceOrigin>,
+    max_gap:            f64,
     max_face_deviation: f64,
+    normalization:      NormalizationReport,
 }
 ```
+
+**Notes / known limitations:**
+- A latent bug in `Plane::new` was fixed in passing: `offset` was derived from the
+  un-normalized input normal while `signed_distance` uses the normalized normal,
+  so face-deviation measurements were wrong for any non-unit-magnitude normal
+  (e.g. a cross product of non-unit-length edges).
+- For the current *convex* booleans, `intersect`/`subtract` already produce
+  minimal closed solids, so `normalize` typically has nothing to merge there; its
+  merge/dissolve passes are exercised by unit tests and will matter once the union
+  path (below) and general (Stage 6) booleans emit coplanar fragments.
+- **The convex `union` path is not yet watertight**: it does not stitch/dedup the
+  A and B fragments at the overlap seam, so the union result is non-manifold
+  (`OpenEdge`) and `normalize` cannot repair it (the fragments share no
+  topological edges). This is a pre-existing Stage 5 boolean limitation, tracked by
+  the `union_is_not_yet_watertight` characterization test, and is the next thing to
+  fix before relying on union output.
+- Gap-based degeneracy marking is deferred to Stage 6 (gaps are structurally 0 for
+  these convex, straight-edge cases).
 
 ---
 
