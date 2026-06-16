@@ -3,11 +3,13 @@ pub mod error;
 pub mod geometry;
 pub mod io;
 pub mod mesh;
+pub mod normalize;
 pub mod tolerance;
 pub mod topology;
 pub mod validate;
 
 pub use error::KernelError;
+pub use normalize::NormalizationReport;
 
 use geometry::GeometryStore;
 use topology::Topology;
