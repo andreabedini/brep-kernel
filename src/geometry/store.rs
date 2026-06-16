@@ -142,6 +142,18 @@ impl GeometryStore {
         id
     }
 
+    /// Replace the curve and interval attached to an existing edge.
+    pub fn set_edge_curve(&mut self, id: EdgeId, curve: Curve, interval: Interval) {
+        let curve_idx = self.curves.len();
+        self.curves.push(curve);
+        self.edge_curves[id.0] = (curve_idx, interval);
+    }
+
+    /// Replace the observed gap for an existing edge.
+    pub fn set_edge_gap(&mut self, id: EdgeId, gap: f64) {
+        self.edge_gaps[id.0] = gap;
+    }
+
     // ── HalfEdge geometry ─────────────────────────────────────────────────────────
 
     pub fn set_halfedge_geom(&mut self, id: HalfEdgeId, geom: HalfEdgeGeom) {
