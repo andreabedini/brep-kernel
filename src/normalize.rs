@@ -1,5 +1,7 @@
 //! Output normalization: merge coplanar faces, dissolve collinear vertices,
 //! collapse short edges. Used to clean boolean results.
+use std::collections::HashSet;
+
 use crate::geometry::curve::{Curve, EvaluateCurve, Line};
 use crate::geometry::{Interval, Plane};
 use crate::tolerance::Tolerance;
@@ -17,8 +19,16 @@ pub struct NormalizationReport {
 }
 
 impl Kernel {
-    /// Merge coplanar adjacent faces, dissolve collinear valence-2 vertices, and
-    /// collapse edges shorter than `tol.edge_collapse`. Runs to a fixpoint.
+    /// Merge coplanar adjacent faces, collapse short edges, then dissolve collinear
+    /// valence-2 vertices. Each sub-pass runs to its own fixpoint; the three are
+    /// sequenced once (sufficient for convex boolean output, which has no
+    /// merge→dissolve→merge cascades).
+    ///
+    /// No whole-kernel `validate_kernel` assertion is made here on purpose: `boolean()`
+    /// runs `normalize` on every result including the convex *union*, which is not yet
+    /// watertight (see PLAN.md §5c) — `normalize` must pass such input through, not
+    /// panic on it. Per-operation topology validity is still asserted inside
+    /// `dissolve_vertex`/`kef` in debug builds.
     pub fn normalize(&mut self, tol: &Tolerance) -> NormalizationReport {
         let faces_merged = self.merge_coplanar_faces(tol);
         let edges_collapsed = self.collapse_short_edges(tol);
@@ -37,8 +47,14 @@ impl Kernel {
     /// Returns the number of `kef` merges performed.
     fn merge_coplanar_faces(&mut self, tol: &Tolerance) -> usize {
         let mut merged = 0;
+        // Edges whose `kef` failed are recorded so the scan moves past them
+        // instead of re-selecting the same edge forever.
+        let mut skip: HashSet<EdgeId> = HashSet::new();
         loop {
             let candidate = self.topo.live_edges().find_map(|e| {
+                if skip.contains(&e.id) {
+                    return None;
+                }
                 let [h0, h1] = e.halfedges;
                 let f0 = self.topo.halfedge(h0).face;
                 let f1 = self.topo.halfedge(h1).face;
@@ -59,7 +75,7 @@ impl Kernel {
                     if self.topo.kef(edge).is_ok() {
                         merged += 1;
                     } else {
-                        break; // defensive
+                        skip.insert(edge); // defensive: skip and continue
                     }
                 }
                 None => break,
@@ -73,17 +89,23 @@ impl Kernel {
     /// higher-valence are left in place. Returns the count collapsed.
     fn collapse_short_edges(&mut self, tol: &Tolerance) -> usize {
         let mut collapsed = 0;
+        // Short edges we can't collapse (no valence-2 endpoint, or the dissolve
+        // would be degenerate) are skipped so the scan reaches the others.
+        let mut skip: HashSet<EdgeId> = HashSet::new();
         loop {
             let short = self.topo.live_edges().find_map(|e| {
+                if skip.contains(&e.id) {
+                    return None;
+                }
                 let [a, b] = e.vertices;
                 let len = (self.geom.vertex_position(a) - self.geom.vertex_position(b)).length();
                 if len < tol.edge_collapse {
-                    Some((a, b))
+                    Some((e.id, a, b))
                 } else {
                     None
                 }
             });
-            let Some((a, b)) = short else { break };
+            let Some((eid, a, b)) = short else { break };
             let target = if self.topo.vertex_valence(a) == 2 {
                 Some(a)
             } else if self.topo.vertex_valence(b) == 2 {
@@ -97,9 +119,13 @@ impl Kernel {
                         self.fix_edge_geometry_after_dissolve(v, removed);
                         collapsed += 1;
                     }
-                    Err(_) => break, // would be degenerate; leave it
+                    Err(_) => {
+                        skip.insert(eid); // would be degenerate; leave it, try others
+                    }
                 },
-                None => break, // no safe collapse available
+                None => {
+                    skip.insert(eid); // no safe collapse available; try others
+                }
             }
         }
         collapsed
@@ -109,12 +135,15 @@ impl Kernel {
     /// Returns the number of vertices dissolved.
     fn dissolve_collinear_vertices(&mut self, tol: &Tolerance) -> usize {
         let mut dissolved = 0;
+        // Collinear vertices whose dissolve would be degenerate are skipped so the
+        // scan reaches the remaining candidates instead of re-selecting this one.
+        let mut skip: HashSet<VertexId> = HashSet::new();
         loop {
-            let candidate = self
-                .topo
-                .live_vertices()
-                .map(|v| v.id)
-                .find(|&v| self.topo.vertex_valence(v) == 2 && self.vertex_is_collinear(v, tol));
+            let candidate = self.topo.live_vertices().map(|v| v.id).find(|&v| {
+                !skip.contains(&v)
+                    && self.topo.vertex_valence(v) == 2
+                    && self.vertex_is_collinear(v, tol)
+            });
             match candidate {
                 Some(v) => {
                     match self.topo.dissolve_vertex(v) {
@@ -122,8 +151,10 @@ impl Kernel {
                             self.fix_edge_geometry_after_dissolve(v, removed);
                             dissolved += 1;
                         }
-                        // Degenerate (would make a <3 loop) — leave it; stop looping on it.
-                        Err(_) => break,
+                        // Degenerate (would make a <3 loop) — skip it, try others.
+                        Err(_) => {
+                            skip.insert(v);
+                        }
                     }
                 }
                 None => break,
