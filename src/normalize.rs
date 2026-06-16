@@ -1,7 +1,9 @@
 //! Output normalization: merge coplanar faces, dissolve collinear vertices,
 //! collapse short edges. Used to clean boolean results.
-use crate::geometry::Plane;
+use crate::geometry::curve::{Curve, EvaluateCurve, Line};
+use crate::geometry::{Interval, Plane};
 use crate::tolerance::Tolerance;
+use crate::topology::{EdgeId, VertexId};
 use crate::Kernel;
 
 /// Summary of what `Kernel::normalize` changed and the residual tolerances.
@@ -18,8 +20,13 @@ impl Kernel {
     /// Merge coplanar adjacent faces, dissolve collinear valence-2 vertices, and
     /// collapse edges shorter than `tol.edge_collapse`. Runs to a fixpoint.
     pub fn normalize(&mut self, tol: &Tolerance) -> NormalizationReport {
-        let mut report = NormalizationReport::default();
-        report.faces_merged = self.merge_coplanar_faces(tol);
+        let faces_merged = self.merge_coplanar_faces(tol);
+        let vertices_dissolved = self.dissolve_collinear_vertices(tol);
+        let mut report = NormalizationReport {
+            faces_merged,
+            vertices_dissolved,
+            ..Default::default()
+        };
         self.recompute_tolerance_distribution(&mut report);
         report
     }
@@ -59,6 +66,62 @@ impl Kernel {
         merged
     }
 
+    /// Dissolve every valence-2 vertex whose two edges are collinear, to a fixpoint.
+    /// Returns the number of vertices dissolved.
+    fn dissolve_collinear_vertices(&mut self, tol: &Tolerance) -> usize {
+        let mut dissolved = 0;
+        loop {
+            let candidate = self
+                .topo
+                .live_vertices()
+                .map(|v| v.id)
+                .find(|&v| self.topo.vertex_valence(v) == 2 && self.vertex_is_collinear(v, tol));
+            match candidate {
+                Some(v) => {
+                    match self.topo.dissolve_vertex(v) {
+                        Ok(removed) => {
+                            self.fix_edge_geometry_after_dissolve(v, removed);
+                            dissolved += 1;
+                        }
+                        // Degenerate (would make a <3 loop) — leave it; stop looping on it.
+                        Err(_) => break,
+                    }
+                }
+                None => break,
+            }
+        }
+        dissolved
+    }
+
+    /// True if the two edges at valence-2 vertex `v` are collinear within tolerance.
+    fn vertex_is_collinear(&self, v: VertexId, tol: &Tolerance) -> bool {
+        let nbrs = self.topo.vertex_neighbors(v);
+        if nbrs.len() != 2 {
+            return false;
+        }
+        let p = self.geom.vertex_position(v);
+        let a = (self.geom.vertex_position(nbrs[0]) - p).normalize_or_zero();
+        let b = (self.geom.vertex_position(nbrs[1]) - p).normalize_or_zero();
+        // Collinear through-vertex: the two directions are opposite (a ≈ -b).
+        (1.0 + a.dot(b)).abs() <= tol.coplanar_normal
+    }
+
+    /// After dissolving a vertex, recompute every live edge's line curve and gap
+    /// (cheap for the small models Stage 5 produces; correctness over speed).
+    fn fix_edge_geometry_after_dissolve(&mut self, _v: VertexId, _removed: EdgeId) {
+        for edge in self.topo.live_edges().map(|e| e.id).collect::<Vec<_>>() {
+            let [vs, ve] = self.topo.edge(edge).vertices;
+            let p0 = self.geom.vertex_position(vs);
+            let p1 = self.geom.vertex_position(ve);
+            if let Some(line) = Line::through(p0, p1) {
+                let len = (p1 - p0).length();
+                self.geom.set_edge_curve(edge, Curve::Line(line), Interval::new(0.0, len));
+                let gap = (line.point_at(0.0) - p0).length();
+                self.geom.set_edge_gap(edge, gap);
+            }
+        }
+    }
+
     fn recompute_tolerance_distribution(&self, report: &mut NormalizationReport) {
         let mut max_gap = 0.0_f64;
         for e in self.topo.live_edges() {
@@ -90,61 +153,135 @@ fn planes_coplanar(a: Plane, b: Plane, tol: &Tolerance) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::{
-        Interval, Plane,
-        curve::{Curve, Line},
-    };
+    use crate::geometry::curve::Line;
     use crate::tolerance::Tolerance;
+    use crate::validate::validate_kernel;
     use glam::DVec3;
 
-    #[test]
-    fn merge_two_coplanar_quads_into_one() {
-        // Two unit quads sharing edge b-e, all in the z=0 plane → one rectangle.
+    /// Hand-built closed manifold: a box from (0,0,0) to (2,1,1) whose front face
+    /// (y=0) is pre-split into two coplanar quads at x=1. The split points lie on
+    /// the bottom-front and top-front edges, so the bottom and top faces are
+    /// 5-gons routing through them.
+    ///
+    /// `normalize` must merge the two coplanar front halves (removing the shared
+    /// edge 8-9) and then dissolve the resulting valence-2 collinear vertices 8
+    /// and 9, restoring a clean 6-face box.
+    fn presplit_box_fixture() -> Kernel {
         let mut k = Kernel::new();
         let shell = k.topo.add_shell();
-        let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
-        let coords = [
-            p(0., 0.),
-            p(1., 0.),
-            p(2., 0.),
-            p(2., 1.),
-            p(1., 1.),
-            p(0., 1.),
+
+        // 10 vertices, pushed in index order.
+        let positions = [
+            DVec3::new(0.0, 0.0, 0.0), // 0 bottom corners (z=0)
+            DVec3::new(2.0, 0.0, 0.0), // 1
+            DVec3::new(2.0, 1.0, 0.0), // 2
+            DVec3::new(0.0, 1.0, 0.0), // 3
+            DVec3::new(0.0, 0.0, 1.0), // 4 top corners (z=1)
+            DVec3::new(2.0, 0.0, 1.0), // 5
+            DVec3::new(2.0, 1.0, 1.0), // 6
+            DVec3::new(0.0, 1.0, 1.0), // 7
+            DVec3::new(1.0, 0.0, 0.0), // 8 midpoint of bottom-front edge 0-1
+            DVec3::new(1.0, 0.0, 1.0), // 9 midpoint of top-front edge 4-5
         ];
-        let mut vids = Vec::new();
-        for c in coords {
-            let v = k.topo.add_vertex();
-            k.geom.push_vertex_position(c);
-            vids.push(v);
-        }
-        let (a, b, c, d, e, f) = (
-            vids[0], vids[1], vids[2], vids[3], vids[4], vids[5],
-        );
-        let plane = Plane::new(DVec3::Z, DVec3::ZERO).unwrap();
-        // Left quad: vertices a(0,0), b(1,0), e(1,1), f(0,1)
-        let _f_left = k.topo.add_face(shell, &[a, b, e, f]);
-        k.geom.push_face_plane(plane);
-        // Right quad: vertices b(1,0), c(2,0), d(2,1), e(1,1)
-        let _f_right = k.topo.add_face(shell, &[b, c, d, e]);
-        k.geom.push_face_plane(plane);
-
-        for edge in k.topo.edges().to_vec() {
-            let p0 = k.geom.vertex_position(edge.vertices[0]);
-            let p1 = k.geom.vertex_position(edge.vertices[1]);
-            let line = Line::through(p0, p1).unwrap();
-            k.geom.push_edge_curve(
-                Curve::Line(line),
-                Interval::new(0.0, (p1 - p0).length()),
-            );
-            k.geom.push_edge_gap(0.0);
+        let v: Vec<_> = positions.iter().map(|_| k.topo.add_vertex()).collect();
+        for &pos in &positions {
+            k.geom.push_vertex_position(pos);
         }
 
-        let report = k.normalize(&Tolerance::default());
-        assert_eq!(report.faces_merged, 1, "the two coplanar quads should merge once");
+        // Faces, outward-CCW. Push each face plane immediately after add_face.
+        let face_cycles: [&[usize]; 7] = [
+            &[0, 3, 2, 1, 8], // bottom (z=0, -Z); 1->8->0 collinear
+            &[5, 6, 7, 4, 9], // top    (z=1, +Z); 4->9->5 collinear (rotated so first 3 non-collinear)
+            &[0, 8, 9, 4],    // front-left  (y=0, -Y)
+            &[8, 1, 5, 9],    // front-right (y=0, -Y)
+            &[2, 3, 7, 6],    // back   (y=1, +Y)
+            &[0, 4, 7, 3],    // left   (x=0, -X)
+            &[1, 2, 6, 5],    // right  (x=2, +X)
+        ];
+
+        for cycle_indices in face_cycles {
+            let cycle: Vec<_> = cycle_indices.iter().map(|&i| v[i]).collect();
+            k.topo.add_face(shell, &cycle);
+            let p0 = positions[cycle_indices[0]];
+            let p1 = positions[cycle_indices[1]];
+            let p2 = positions[cycle_indices[2]];
+            let plane =
+                Plane::from_points(p0, p1, p2).expect("face vertices must be non-collinear");
+            k.geom.push_face_plane(plane);
+        }
+
+        // Attach a Line curve + gap to every edge, in EdgeId order.
+        for edge in k.topo.edges() {
+            let p0 = positions[edge.vertices[0].0];
+            let p1 = positions[edge.vertices[1].0];
+            let line = Line::through(p0, p1).expect("box edges must be non-degenerate");
+            let len = (p1 - p0).length();
+            let interval = Interval::new(0.0, len);
+            k.geom.push_edge_curve(Curve::Line(line), interval);
+            let gap = (line.point_at(interval.start) - p0).length();
+            k.geom.push_edge_gap(gap);
+        }
+
+        k
+    }
+
+    /// True if `mid` lies on the straight segment from `a` to `b` (the two
+    /// directions out of `mid` toward `a` and `b` are opposite within tolerance).
+    fn collinear_through(k: &Kernel, mid: VertexId, a: VertexId, b: VertexId, tol: &Tolerance) -> bool {
+        let p = k.geom.vertex_position(mid);
+        let da = (k.geom.vertex_position(a) - p).normalize_or_zero();
+        let db = (k.geom.vertex_position(b) - p).normalize_or_zero();
+        (1.0 + da.dot(db)).abs() <= tol.coplanar_normal
+    }
+
+    #[test]
+    fn normalize_cleans_presplit_box() {
+        let tol = Tolerance::default();
+        let mut k = presplit_box_fixture();
+
+        // Fixture sanity: a valid closed solid with one extra (split) front face.
+        validate_kernel(&k, &tol).expect("fixture is a valid closed solid");
         assert_eq!(
             k.topo.live_faces().count(),
-            1,
-            "one face remains"
+            7,
+            "box 6 faces + 1 split front = 7"
+        );
+
+        // The split vertices 8 and 9 are valence-3 in the pre-merge fixture
+        // (each touches the shared edge 8-9 plus its two straight-edge
+        // neighbours). They become valence-2 only after the coplanar-merge pass
+        // removes edge 8-9. So here we verify the *geometric* precondition that
+        // makes the later dissolve fire: vertex 8 lies exactly on the straight
+        // bottom-front edge 0-1, and vertex 9 on the top-front edge 4-5.
+        let v8 = VertexId(8);
+        let v9 = VertexId(9);
+        assert_eq!(k.topo.vertex_valence(v8), 3, "split vertex is valence-3 pre-merge");
+        assert!(
+            collinear_through(&k, v8, VertexId(0), VertexId(1), &tol),
+            "split vertex 8 must lie on the straight bottom-front edge 0-1"
+        );
+        assert!(
+            collinear_through(&k, v9, VertexId(4), VertexId(5), &tol),
+            "split vertex 9 must lie on the straight top-front edge 4-5"
+        );
+
+        let report = k.normalize(&tol);
+
+        assert!(
+            report.faces_merged >= 1,
+            "the two coplanar front halves should merge (got {})",
+            report.faces_merged
+        );
+        assert!(
+            report.vertices_dissolved >= 1,
+            "the collinear split vertices should dissolve (got {})",
+            report.vertices_dissolved
+        );
+        validate_kernel(&k, &tol).expect("normalized result valid");
+        assert_eq!(
+            k.topo.live_faces().count(),
+            6,
+            "normalization restores a clean 6-face box"
         );
     }
 }

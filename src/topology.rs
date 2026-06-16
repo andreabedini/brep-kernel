@@ -751,6 +751,17 @@ impl Topology {
             .count()
     }
 
+    /// Distinct neighbor vertices reachable via one live edge from `v`.
+    pub fn vertex_neighbors(&self, v: VertexId) -> Vec<VertexId> {
+        let mut out = Vec::new();
+        for he in self.halfedges.iter() {
+            if he.start == v && !self.dead_edges.contains(&he.edge) && !out.contains(&he.end) {
+                out.push(he.end);
+            }
+        }
+        out
+    }
+
     /// **dissolve_vertex** — merge the two edges meeting at a valence-2 vertex
     /// into a single edge, deleting the vertex.
     ///
@@ -776,7 +787,8 @@ impl Topology {
         let b = (0..self.halfedges.len())
             .map(HalfEdgeId)
             .find(|&h| {
-                self.halfedges[h.0].start == v && !self.dead_edges.contains(&self.halfedges[h.0].edge)
+                self.halfedges[h.0].start == v
+                    && !self.dead_edges.contains(&self.halfedges[h.0].edge)
             })
             .expect("valence-2 vertex has an outgoing half-edge");
         let a = self.halfedges[b.0].prev;

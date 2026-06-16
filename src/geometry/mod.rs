@@ -54,8 +54,12 @@ pub struct Plane {
 
 impl Plane {
     pub fn new(normal: DVec3, point: DVec3) -> Option<Self> {
+        // Normalize first, then derive offset from the unit normal so that
+        // `signed_distance` is a true distance regardless of the input
+        // normal's magnitude (e.g. an un-normalized cross product).
+        let normal = normal.try_normalize()?;
         Some(Self {
-            normal: normal.try_normalize()?,
+            normal,
             offset: -normal.dot(point),
         })
     }
