@@ -20,7 +20,20 @@ use kernel::tolerance::Tolerance;
 use kernel::topology::{EdgeId, FaceId, VertexId};
 use kernel::validate::{ValidationError, validate_kernel};
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+
+/// How the wgpu faces/edges are coloured. The single mechanism behind every
+/// colour overlay: each mode produces a per-entity colour-override map, which
+/// `ViewportRenderer::set_vertex_colors` uploads. Selection highlight is layered
+/// on top of whichever mode is active.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RenderMode {
+    /// Default shaded faces and neutral edges; no overrides except selection.
+    Shaded,
+    /// Faces and edges coloured by their gap/deviation ratio against tolerance.
+    ToleranceHealth,
+}
 
 pub(crate) struct ViewerApp {
     pub(crate) kernel: Kernel,
@@ -35,6 +48,7 @@ pub(crate) struct ViewerApp {
     pub(crate) show_normals: bool,
     pub(crate) show_winding: bool,
     pub(crate) show_halfedges: bool,
+    pub(crate) render_mode: RenderMode,
     pub(crate) selection: Option<Selection>,
     pub(crate) renderer: Arc<Mutex<ViewportRenderer>>,
 }
@@ -69,6 +83,7 @@ impl ViewerApp {
             show_normals: false,
             show_winding: false,
             show_halfedges: false,
+            render_mode: RenderMode::Shaded,
             selection: None,
             renderer,
         }
@@ -81,12 +96,64 @@ impl ViewerApp {
         self.validation = validate_kernel(&self.kernel, &Tolerance::default());
         self.metrics = GeometryMetrics::compute(&self.kernel);
         self.selection = None;
-        if let Some(wgpu_state) = frame.wgpu_render_state() {
-            self.renderer
-                .lock()
-                .unwrap()
-                .update_mesh(&wgpu_state.device, &self.mesh);
+        self.apply_colors(frame);
+    }
+
+    /// Build the per-entity colour overrides for the current render mode and
+    /// selection, then upload them (and the current mesh) to the renderer. The
+    /// single place colours reach the GPU.
+    pub(crate) fn apply_colors(&mut self, frame: &eframe::Frame) {
+        let Some(wgpu_state) = frame.wgpu_render_state() else {
+            return;
+        };
+        let (face_colors, edge_colors) = self.color_overrides();
+        self.renderer.lock().unwrap().set_vertex_colors(
+            &wgpu_state.device,
+            &self.mesh,
+            &face_colors,
+            &edge_colors,
+        );
+    }
+
+    /// Compute the per-entity colour-override maps for the active `RenderMode`,
+    /// then layer the selection highlight on top so the selected entity is always
+    /// visible regardless of mode.
+    fn color_overrides(&self) -> (HashMap<FaceId, [f32; 4]>, HashMap<EdgeId, [f32; 4]>) {
+        let mut face_colors: HashMap<FaceId, [f32; 4]> = HashMap::new();
+        let mut edge_colors: HashMap<EdgeId, [f32; 4]> = HashMap::new();
+
+        if self.render_mode == RenderMode::ToleranceHealth {
+            let tol = self.metrics.model_tolerance;
+            let ratio = |value: f64| if tol > 0.0 { value / tol } else { 0.0 };
+            for edge in self.kernel.topo.live_edges() {
+                let gap = self.kernel.geom.edge_gaps[edge.id.0];
+                edge_colors.insert(edge.id, health_color(ratio(gap)));
+            }
+            for face in self.kernel.topo.live_faces() {
+                let plane = self.kernel.geom.face_plane(face.id);
+                let deviation = self
+                    .kernel
+                    .topo
+                    .loop_halfedges(face.outer_loop)
+                    .into_iter()
+                    .map(|he| self.kernel.topo.halfedge(he).start)
+                    .map(|vid| plane.signed_distance(self.kernel.geom.vertex_position(vid)).abs())
+                    .fold(0.0_f64, f64::max);
+                face_colors.insert(face.id, health_color(ratio(deviation)));
+            }
         }
+
+        const HIGHLIGHT: [f32; 4] = [0.96, 0.72, 0.18, 0.70];
+        match self.selection {
+            Some(Selection::Face(id)) => {
+                face_colors.insert(id, HIGHLIGHT);
+            }
+            Some(Selection::Edge(id)) => {
+                edge_colors.insert(id, HIGHLIGHT);
+            }
+            _ => {}
+        }
+        (face_colors, edge_colors)
     }
 }
 
@@ -129,6 +196,18 @@ impl eframe::App for ViewerApp {
                 ui.checkbox(&mut self.show_normals, "face normals");
                 ui.checkbox(&mut self.show_winding, "loop winding (selected face)");
                 ui.checkbox(&mut self.show_halfedges, "half-edge arrows (twin pair on selected edge)");
+                ui.separator();
+                ui.label("colour mode");
+                let prev_mode = self.render_mode;
+                ui.radio_value(&mut self.render_mode, RenderMode::Shaded, "shaded");
+                ui.radio_value(
+                    &mut self.render_mode,
+                    RenderMode::ToleranceHealth,
+                    "tolerance health",
+                );
+                if self.render_mode != prev_mode {
+                    self.apply_colors(frame);
+                }
                 ui.add(
                     egui::Slider::new(&mut self.yaw, -std::f32::consts::PI..=std::f32::consts::PI)
                         .text("yaw"),
@@ -172,13 +251,7 @@ impl eframe::App for ViewerApp {
                 self.selection = response
                     .interact_pointer_pos()
                     .and_then(|position| self.pick(rect, position));
-                if let Some(wgpu_state) = frame.wgpu_render_state() {
-                    self.renderer.lock().unwrap().update_selection(
-                        &wgpu_state.device,
-                        &self.mesh,
-                        self.selection,
-                    );
-                }
+                self.apply_colors(frame);
             }
 
             ui.painter()
@@ -225,6 +298,21 @@ fn draw_arrow(painter: &egui::Painter, from: Pos2, to: Pos2, color: Color32, wid
     let right = Vec2::new(back.x * C + back.y * S, -back.x * S + back.y * C);
     painter.line_segment([to, to + left * head_len], stroke);
     painter.line_segment([to, to + right * head_len], stroke);
+}
+
+/// Map a gap/deviation-to-tolerance ratio to a health colour: neutral blue
+/// (0–50 %), amber (50–90 %), red (90–100 %), bright red (> 100 %, i.e. the
+/// observed value exceeds tolerance and the model is invalid).
+fn health_color(ratio: f64) -> [f32; 4] {
+    if ratio > 1.0 {
+        [1.0, 0.10, 0.10, 0.85]
+    } else if ratio >= 0.9 {
+        [0.85, 0.15, 0.15, 0.70]
+    } else if ratio >= 0.5 {
+        [0.95, 0.65, 0.15, 0.55]
+    } else {
+        [0.20, 0.45, 0.80, 0.45]
+    }
 }
 
 /// A stable, well-spread colour per loop id, using the golden-ratio hue step so

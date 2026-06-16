@@ -223,53 +223,26 @@ impl ViewportRenderer {
         }
     }
 
-    fn update_mesh(&mut self, device: &wgpu::Device, mesh: &DisplayMesh) {
-        let fv = face_vertices(mesh, &HashMap::new());
-        let ev = edge_vertices(mesh, &HashMap::new());
-        self.face_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("brep viewport face vertices"),
-            contents: bytemuck::cast_slice(&fv),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        self.face_vertex_count = fv.len() as u32;
-        self.edge_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("brep viewport edge vertices"),
-            contents: bytemuck::cast_slice(&ev),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        self.edge_vertex_count = ev.len() as u32;
-    }
-
-    fn update_selection(
+    /// Re-upload both vertex buffers for `mesh`, applying the given per-entity
+    /// colour overrides. This is the single colour/mesh update path: the app
+    /// builds the override maps from its current `RenderMode` plus selection and
+    /// hands them here. Faces/edges absent from a map fall back to their default
+    /// shaded/neutral colour in `face_vertices`/`edge_vertices`.
+    fn set_vertex_colors(
         &mut self,
         device: &wgpu::Device,
         mesh: &DisplayMesh,
-        selection: Option<app::Selection>,
+        face_colors: &HashMap<FaceId, [f32; 4]>,
+        edge_colors: &HashMap<EdgeId, [f32; 4]>,
     ) {
-        let mut face_colors: HashMap<FaceId, [f32; 4]> = HashMap::new();
-        let mut edge_colors: HashMap<EdgeId, [f32; 4]> = HashMap::new();
-        const HIGHLIGHT: [f32; 4] = [0.96, 0.72, 0.18, 0.70];
-        match selection {
-            Some(app::Selection::Face(id)) => {
-                face_colors.insert(id, HIGHLIGHT);
-            }
-            Some(app::Selection::Edge(id)) => {
-                edge_colors.insert(id, HIGHLIGHT);
-            }
-            _ => {}
-        }
-
-        let fv = face_vertices(mesh, &face_colors);
-
-        let ev = edge_vertices(mesh, &edge_colors);
-
+        let fv = face_vertices(mesh, face_colors);
+        let ev = edge_vertices(mesh, edge_colors);
         self.face_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("brep viewport face vertices"),
             contents: bytemuck::cast_slice(&fv),
             usage: wgpu::BufferUsages::VERTEX,
         });
         self.face_vertex_count = fv.len() as u32;
-
         self.edge_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("brep viewport edge vertices"),
             contents: bytemuck::cast_slice(&ev),
