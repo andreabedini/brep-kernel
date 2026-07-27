@@ -29,6 +29,12 @@ use cadvibes::validate::{
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+/// Camera-distance (zoom) bounds and the per-click/scroll multiplicative step.
+/// Smaller distance is closer to the model.
+const ZOOM_MIN: f32 = 1.2;
+const ZOOM_MAX: f32 = 12.0;
+const ZOOM_STEP: f32 = 1.25;
+
 /// How the wgpu faces/edges are coloured. The single mechanism behind every
 /// colour overlay: each mode produces a per-entity colour-override map (for the
 /// active body), which is baked into the vertex stream on upload. Selection
@@ -344,6 +350,14 @@ impl eframe::App for ViewerApp {
                 self.yaw += delta.x * 0.008;
                 self.pitch = (self.pitch + delta.y * 0.008).clamp(-1.3, 1.3);
                 ui.ctx().request_repaint();
+            }
+            // Scroll wheel zooms: wheel up (positive) moves the camera closer.
+            if response.hovered() {
+                let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+                if scroll != 0.0 {
+                    self.zoom_by((1.0 - scroll * 0.0015).clamp(0.5, 1.5));
+                    ui.ctx().request_repaint();
+                }
             }
             if response.clicked() {
                 self.selection = response
@@ -740,12 +754,28 @@ impl ViewerApp {
                 .text("yaw"),
         );
         ui.add(egui::Slider::new(&mut self.pitch, -1.3..=1.3).text("pitch"));
-        ui.add(egui::Slider::new(&mut self.zoom, 1.2..=12.0).text("zoom"));
+        ui.add(egui::Slider::new(&mut self.zoom, ZOOM_MIN..=ZOOM_MAX).text("zoom"));
+        ui.horizontal(|ui| {
+            ui.label("zoom");
+            // Smaller `zoom` is closer to the model, so "in" shrinks it.
+            if ui.button("－ out").clicked() {
+                self.zoom_by(ZOOM_STEP);
+            }
+            if ui.button("＋ in").clicked() {
+                self.zoom_by(1.0 / ZOOM_STEP);
+            }
+        });
         if ui.button("reset view").clicked() {
             self.yaw = 0.65;
             self.pitch = 0.45;
             self.zoom = 3.2;
         }
+    }
+
+    /// Multiply the camera distance by `factor`, clamped to the zoom range.
+    /// `factor < 1` moves the camera closer (zoom in); `> 1` moves it away.
+    fn zoom_by(&mut self, factor: f32) {
+        self.zoom = (self.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
     }
 
     /// DOT / OBJ / JSON export of the active body into the bottom text panel.
