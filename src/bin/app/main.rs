@@ -11,9 +11,10 @@ use eframe::{
     wgpu::{self, util::DeviceExt},
 };
 use glam::{DVec3, Mat4, Vec3};
-use kernel::Kernel;
-use kernel::mesh::DisplayMesh;
-use kernel::topology::{EdgeId, FaceId};
+use cadvibes::Kernel;
+use cadvibes::mesh::DisplayMesh;
+use cadvibes::tolerance::Tolerance;
+use cadvibes::topology::{EdgeId, FaceId};
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {

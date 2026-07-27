@@ -13,12 +13,16 @@ use eframe::egui_wgpu;
 
 use glam::DVec3;
 
-use kernel::Kernel;
-use kernel::geometry::shapes::{cuboid, square_lamina};
-use kernel::mesh::DisplayMesh;
-use kernel::tolerance::Tolerance;
-use kernel::topology::{EdgeId, FaceId, VertexId};
-use kernel::validate::{ValidationError, validate_kernel};
+use cadvibes::Kernel;
+use cadvibes::algorithms::boolean::{BoolOp, boolean};
+use cadvibes::geometry::shapes::{cuboid, square_lamina};
+use cadvibes::geometry::{face_normal, halfedge_direction, loop_winding};
+use cadvibes::mesh::DisplayMesh;
+use cadvibes::tolerance::Tolerance;
+use cadvibes::topology::{EdgeId, FaceId, LoopId, VertexId};
+use cadvibes::validate::{
+    ValidationError, validate_geometry_attachment, validate_kernel, validate_topology,
+};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -354,7 +358,7 @@ fn ratio_text_color(ratio: f64) -> Color32 {
 
 /// A stable, well-spread colour per loop id, using the golden-ratio hue step so
 /// adjacent loop ids get visually distinct hues.
-fn loop_color(loop_id: kernel::topology::LoopId) -> Color32 {
+fn loop_color(loop_id: cadvibe::topology::LoopId) -> Color32 {
     let hue = (loop_id.0 as f32 * 0.618_034) % 1.0;
     eframe::egui::ecolor::Hsva::new(hue, 0.65, 0.85, 1.0).into()
 }
@@ -550,7 +554,7 @@ impl ViewerApp {
         &self,
         painter: &egui::Painter,
         project: &impl Fn(DVec3) -> ProjectedVertex,
-        halfedge_id: kernel::topology::HalfEdgeId,
+        halfedge_id: cadvibe::topology::HalfEdgeId,
         color: Color32,
         width: f32,
     ) {
@@ -633,7 +637,7 @@ impl ViewerApp {
         &self,
         painter: &egui::Painter,
         project: &impl Fn(DVec3) -> ProjectedVertex,
-        loop_id: kernel::topology::LoopId,
+        loop_id: cadvibe::topology::LoopId,
         color: Color32,
     ) {
         const INSET: f64 = 0.12;
@@ -656,7 +660,7 @@ impl ViewerApp {
 
     /// Average of the loop's vertex positions (using each half-edge's start
     /// vertex). Returns `None` for an empty loop.
-    fn loop_centroid(&self, loop_id: kernel::topology::LoopId) -> Option<DVec3> {
+    fn loop_centroid(&self, loop_id: cadvibe::topology::LoopId) -> Option<DVec3> {
         let halfedges = self.kernel.topo.loop_halfedges(loop_id);
         if halfedges.is_empty() {
             return None;

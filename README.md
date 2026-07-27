@@ -1,4 +1,4 @@
-# brep-kernel
+# cadvibes
 
 A learning exercise in computational geometry: building a B-rep (boundary representation) kernel from scratch in Rust, working toward an understanding of how systems like Parasolid are structured.
 

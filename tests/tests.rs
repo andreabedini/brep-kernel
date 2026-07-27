@@ -1,8 +1,8 @@
-use kernel::{geometry::shapes::cuboid, topology::Topology, validate::validate_topology};
+use cadvibes::{geometry::shapes::cuboid, topology::Topology, validate::validate_topology};
 
 #[test]
 fn kernel_error_is_debug_and_display() {
-    use kernel::KernelError;
+    use cadvibes::KernelError;
     let e = KernelError::InvalidInput("test".to_string());
     let _ = format!("{e:?}");
     let _ = format!("{e}");
@@ -149,9 +149,9 @@ fn mef_kef_roundtrip() {
 /// cuboid quad with `mev` (grows a spike vertex `s`) then `mef` (connects it back
 /// across the face). The result places `s` between two quad faces, so it has
 /// exactly two incident edges and dissolving it leaves two valid triangles.
-fn cuboid_with_valence2_vertex() -> (kernel::Kernel, kernel::topology::VertexId) {
-    use kernel::geometry::shapes::cuboid;
-    use kernel::topology::HalfEdgeId;
+fn cuboid_with_valence2_vertex() -> (cadvibes::Kernel, cadvibes::topology::VertexId) {
+    use cadvibes::geometry::shapes::cuboid;
+    use cadvibes::topology::HalfEdgeId;
     let mut k = cuboid([2.0, 2.0, 2.0]);
     let face = k.topo.faces()[0].clone();
     let after = k.topo.loop_halfedges(face.outer_loop)[0];
@@ -202,9 +202,9 @@ fn cuboid_with_valence2_vertex() -> (kernel::Kernel, kernel::topology::VertexId)
 /// two loop steps from the spike, so one resulting face is a 3-gon containing
 /// `s`. Dissolving `s` would turn that triangle into a 2-gon and must be
 /// rejected by the degenerate-loop guard.
-fn cuboid_with_valence2_vertex_on_triangle() -> (kernel::Kernel, kernel::topology::VertexId) {
-    use kernel::geometry::shapes::cuboid;
-    use kernel::topology::HalfEdgeId;
+fn cuboid_with_valence2_vertex_on_triangle() -> (cadvibes::Kernel, cadvibes::topology::VertexId) {
+    use cadvibes::geometry::shapes::cuboid;
+    use cadvibes::topology::HalfEdgeId;
     let mut k = cuboid([2.0, 2.0, 2.0]);
     let face = k.topo.faces()[0].clone();
     let after = k.topo.loop_halfedges(face.outer_loop)[0];
@@ -361,7 +361,7 @@ fn kemr_mekr_roundtrip() {
 /// Loop structure and incidence are verified with targeted assertions instead.
 #[test]
 fn all_operators_compose_on_cuboid() {
-    use kernel::{geometry::shapes::cuboid, validate::validate_topology};
+    use cadvibes::{geometry::shapes::cuboid, validate::validate_topology};
 
     let mut kernel = cuboid([2.0, 2.0, 2.0]);
     validate_topology(&kernel.topo).unwrap();
@@ -452,7 +452,7 @@ fn all_operators_compose_on_cuboid() {
 // sized to that specific shape so strategies stay within valid bounds.
 
 mod prop {
-    use kernel::{geometry::shapes::cuboid, topology::HalfEdgeId, validate::validate_topology};
+    use cadvibes::{geometry::shapes::cuboid, topology::HalfEdgeId, validate::validate_topology};
     use proptest::prelude::*;
 
     proptest! {
@@ -519,7 +519,7 @@ mod prop {
 
         #[test]
         fn mekr_preserves_topology(outer_idx in 0usize..4, inner_idx in 0usize..4) {
-            let mut topo = kernel::topology::Topology::new();
+            let mut topo = cadvibes::topology::Topology::new();
             let shell = topo.add_shell();
             let outer_verts: Vec<_> = (0..4).map(|_| topo.add_vertex()).collect();
             let face_id = topo.add_face(shell, &outer_verts);
@@ -546,7 +546,7 @@ mod prop {
 
         #[test]
         fn mekr_kemr_roundtrip(outer_idx in 0usize..4, inner_idx in 0usize..4) {
-            let mut topo = kernel::topology::Topology::new();
+            let mut topo = cadvibes::topology::Topology::new();
             let shell = topo.add_shell();
             let outer_verts: Vec<_> = (0..4).map(|_| topo.add_vertex()).collect();
             let face_id = topo.add_face(shell, &outer_verts);
@@ -580,14 +580,14 @@ mod prop {
 
 mod boolean_tests {
     use glam::DVec3;
-    use kernel::{
+    use cadvibes::{
         algorithms::boolean::{BoolOp, boolean},
         geometry::shapes::cuboid,
         tolerance::Tolerance,
         validate::{validate_kernel, validate_topology},
     };
 
-    fn shift_x(k: kernel::Kernel, dx: f64) -> kernel::Kernel {
+    fn shift_x(k: cadvibes::Kernel, dx: f64) -> cadvibes::Kernel {
         let mut k = k;
         for pos in k.geom.vertex_positions.iter_mut() {
             *pos += DVec3::new(dx, 0.0, 0.0);
