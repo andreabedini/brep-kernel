@@ -15,6 +15,7 @@ use geometry::GeometryStore;
 use topology::Topology;
 
 /// The top-level kernel type: pure incidence topology + attached geometry.
+#[derive(Clone, Debug)]
 pub struct Kernel {
     pub topo: Topology,
     pub geom: GeometryStore,

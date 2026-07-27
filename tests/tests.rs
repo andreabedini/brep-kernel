@@ -732,4 +732,43 @@ mod boolean_tests {
             "KNOWN LIMITATION: convex union is not yet watertight; update this test when fixed"
         );
     }
+
+    #[test]
+    fn nested_boolean_does_not_panic() {
+        // REGRESSION: a boolean between nested bodies (one fully inside the other)
+        // produces a non-manifold result *before* normalize runs. normalize used to
+        // hand that broken topology to `kef`/`dissolve_vertex`, whose debug asserts
+        // panicked. `normalize` must now pass invalid input through untouched, so the
+        // boolean returns (a non-manifold, but non-crashing) result instead of aborting.
+        let outer = cuboid([2.0, 1.4, 1.2]);
+        let inner = cuboid([1.0, 1.0, 1.0]);
+        let tol = Tolerance::default();
+        for op in [BoolOp::Union, BoolOp::Subtract, BoolOp::Intersection] {
+            // The point of the test is simply that this does not panic.
+            let result = boolean(&outer, &inner, op, &tol);
+            if let Ok(result) = result {
+                assert!(
+                    result.kernel.topo.live_faces().count() > 0,
+                    "{op:?} of nested bodies returned an empty result"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn normalize_passes_invalid_topology_through() {
+        // A non-manifold union result must survive normalize unchanged (no merges,
+        // no dissolves, no panic) rather than being fed to the asserting operators.
+        let a = cuboid([1.0, 1.0, 1.0]);
+        let b = shift_x(cuboid([1.0, 1.0, 1.0]), 0.5);
+        let tol = Tolerance::default();
+        let mut result = boolean(&a, &b, BoolOp::Union, &tol).expect("boolean union");
+        assert!(validate_topology(&result.kernel.topo).is_err(), "union is non-manifold");
+        let report = result.kernel.normalize(&tol);
+        assert_eq!(
+            (report.faces_merged, report.edges_collapsed, report.vertices_dissolved),
+            (0, 0, 0),
+            "normalize must not mutate invalid topology"
+        );
+    }
 }

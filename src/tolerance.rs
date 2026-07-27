@@ -1,4 +1,5 @@
 #[allow(dead_code)]
+#[derive(Clone, Copy, Debug)]
 pub struct Tolerance {
     pub vertex_merge: f64,
     pub edge_collapse: f64,

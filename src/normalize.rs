@@ -27,12 +27,27 @@ impl Kernel {
     /// No whole-kernel `validate_kernel` assertion is made here on purpose: `boolean()`
     /// runs `normalize` on every result including the convex *union*, which is not yet
     /// watertight (see PLAN.md §5c) — `normalize` must pass such input through, not
-    /// panic on it. Per-operation topology validity is still asserted inside
-    /// `dissolve_vertex`/`kef` in debug builds.
+    /// panic on it. The mutating passes only run when the input topology is already a
+    /// valid manifold (the `kef`/`dissolve_vertex` operators assume that and assert it
+    /// in debug builds); otherwise the input is passed through unchanged.
     pub fn normalize(&mut self, tol: &Tolerance) -> NormalizationReport {
-        let faces_merged = self.merge_coplanar_faces(tol);
-        let edges_collapsed = self.collapse_short_edges(tol);
-        let vertices_dissolved = self.dissolve_collinear_vertices(tol);
+        // The mutating passes rewire topology through `kef` / `dissolve_vertex`,
+        // which assume a valid manifold and assert topology validity in debug
+        // builds. `boolean()` runs `normalize` on every result, including the
+        // convex union and other degenerate cases that are not yet watertight
+        // (non-manifold `OpenEdge`; see PLAN.md §5c). Cleaning such input is out
+        // of Stage-5 scope and would hand the operators topology they cannot
+        // safely rewire — so pass invalid input through untouched, recomputing
+        // only the (read-only) residual-tolerance distribution.
+        let (faces_merged, edges_collapsed, vertices_dissolved) =
+            if crate::validate::validate_topology(&self.topo).is_ok() {
+                let faces_merged = self.merge_coplanar_faces(tol);
+                let edges_collapsed = self.collapse_short_edges(tol);
+                let vertices_dissolved = self.dissolve_collinear_vertices(tol);
+                (faces_merged, edges_collapsed, vertices_dissolved)
+            } else {
+                (0, 0, 0)
+            };
         let mut report = NormalizationReport {
             faces_merged,
             edges_collapsed,

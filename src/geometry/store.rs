@@ -40,6 +40,7 @@ pub struct TrimCurve {
 /// Topology knows nothing about coordinates; all positional data lives here.
 /// The three arenas (`surfaces`, `curves`) hold the actual geometry objects;
 /// `face_surfaces` and `edge_curves` are per-entity indexes into those arenas.
+#[derive(Clone, Debug)]
 pub struct GeometryStore {
     /// One entry per vertex, indexed by `VertexId.0`.
     pub vertex_positions: Vec<DVec3>,

@@ -42,7 +42,7 @@ struct GeometryMetrics {
 }
 
 impl GeometryMetrics {
-    fn compute(kernel: &Kernel) -> Self {
+    fn compute(kernel: &Kernel, tolerance: &Tolerance) -> Self {
         let max_edge_gap = kernel
             .geom
             .edge_gaps
@@ -72,7 +72,7 @@ impl GeometryMetrics {
         Self {
             max_edge_gap,
             max_face_deviation,
-            model_tolerance: 1e-6,
+            model_tolerance: tolerance.surface_distance,
         }
     }
 }
@@ -224,32 +224,24 @@ impl ViewportRenderer {
         }
     }
 
-    /// Re-upload both vertex buffers for `mesh`, applying the given per-entity
-    /// colour overrides. This is the single colour/mesh update path: the app
-    /// builds the override maps from its current `RenderMode` plus selection and
-    /// hands them here. Faces/edges absent from a map fall back to their default
-    /// shaded/neutral colour in `face_vertices`/`edge_vertices`.
-    fn set_vertex_colors(
-        &mut self,
-        device: &wgpu::Device,
-        mesh: &DisplayMesh,
-        face_colors: &HashMap<FaceId, [f32; 4]>,
-        edge_colors: &HashMap<EdgeId, [f32; 4]>,
-    ) {
-        let fv = face_vertices(mesh, face_colors);
-        let ev = edge_vertices(mesh, edge_colors);
+    /// Re-upload both vertex buffers from pre-built vertex streams. This is the
+    /// single mesh/colour update path: the app concatenates the (offset-baked,
+    /// colour-resolved) `GpuVertex` streams for every visible body and hands the
+    /// combined buffers here. Empty streams leave the buffers valid but with a
+    /// zero draw count, so `paint` simply skips them.
+    fn upload(&mut self, device: &wgpu::Device, face_verts: &[GpuVertex], edge_verts: &[GpuVertex]) {
         self.face_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("brep viewport face vertices"),
-            contents: bytemuck::cast_slice(&fv),
+            contents: bytemuck::cast_slice(face_verts),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        self.face_vertex_count = fv.len() as u32;
+        self.face_vertex_count = face_verts.len() as u32;
         self.edge_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("brep viewport edge vertices"),
-            contents: bytemuck::cast_slice(&ev),
+            contents: bytemuck::cast_slice(edge_verts),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        self.edge_vertex_count = ev.len() as u32;
+        self.edge_vertex_count = edge_verts.len() as u32;
     }
 
     fn paint(&self, render_pass: &mut wgpu::RenderPass<'static>, params: ViewParams) {
